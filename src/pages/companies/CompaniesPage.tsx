@@ -280,7 +280,8 @@ export function CompaniesPage() {
         meta={[total > 0 ? `${total} ${q || filter !== 'all' ? 'matching' : 'total'}` : null]}
       />
 
-      {isError && (
+      {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
+      {isError && rows.length > 0 && (
         <ErrorBanner error={error} fallback="Could not load companies." onRetry={refetch} />
       )}
 
@@ -291,6 +292,9 @@ export function CompaniesPage() {
           columns={columns as never}
           onRowClick={(c: CompanyListItem) => navigate(`/companies/${c.id}`)}
           empty={<span className="text-body-sm text-text-tertiary">{emptyText}</span>}
+          error={isError ? error : undefined}
+          onRetry={() => refetch()}
+          errorFallback="Could not load companies."
           toolbar={
             <div className="flex flex-col gap-sm border-b border-border-light p-md">
               <SearchInput

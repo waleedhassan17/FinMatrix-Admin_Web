@@ -34,7 +34,7 @@ export function Topbar({ onOpenMobileNav, mobileNavOpen }: TopbarProps) {
   const navigate = useNavigate();
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-md border-b border-border bg-surface px-md lg:px-lg">
+    <header className="sticky top-(--connection-strip-h) z-30 flex h-16 items-center gap-md border-b border-border bg-surface px-md lg:px-lg">
       <button
         type="button"
         onClick={onOpenMobileNav}

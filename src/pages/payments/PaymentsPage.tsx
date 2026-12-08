@@ -217,7 +217,9 @@ export function PaymentsPage() {
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
         </div>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && isError ? null : rows.length === 0 ? (
+        // Only a load that worked can say the queue is empty; a failed one
+        // has said why in the banner above.
         <Card className="p-xxl text-center">
           <p className="text-body-md text-text-secondary">
             {status === 'submitted'

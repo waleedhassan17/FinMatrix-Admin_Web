@@ -479,6 +479,14 @@
   html {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* The connection strip's height while it shows (ConnectionStrip sets the
+       attribute), so the sticky top bar, the fixed sidebar and the toasts sit
+       below it instead of under it. 0 otherwise. */
+    --connection-strip-h: 0px;
+  }
+
+  html[data-connection-strip] {
+    --connection-strip-h: 2rem;
   }
 
   body {
@@ -527,6 +535,15 @@
 
   @page {
     margin: 14mm;
+  }
+
+  /* The connection strip is screen chrome: it never prints, nor makes room. */
+  html[data-connection-strip] {
+    --connection-strip-h: 0px;
+  }
+
+  [data-connection-strip-bar] {
+    display: none !important;
   }
 
   body {

@@ -30,6 +30,7 @@ import {
   normalizeCompanyStatus,
   type CompanyDetail,
 } from '@/models/platform';
+import { isNotFound } from '@/networks/network/networkErrors';
 import { getCompanyDetail } from '@/networks/superAdmin/platformNetwork';
 import { formatDate, formatDateTime } from '@/utils/date';
 import { messageOf } from '@/utils/errorMessage';
@@ -49,14 +50,26 @@ export function CompanyDetailPage() {
 
   if (isLoading) return <DetailPageSkeleton />;
 
-  if (isError || !data) {
-    // A whole page with nothing on it, so PageMessage rather than the inline
-    // ErrorBanner the list pages use.
+  // Data wins: a refetch that fails keeps the company on screen (the top strip
+  // says when the connection is the cause). Only a first load that failed
+  // replaces the page, and only a 404 means the company is gone.
+  if (!data) {
+    if (isError && isNotFound(error)) {
+      return (
+        <PageMessage
+          title="Company not found"
+          description="It may have been removed."
+          backTo="/companies"
+          backLabel="All companies"
+        />
+      );
+    }
     return (
       <PageMessage
         tone="error"
         title="Could not load this company"
-        description={messageOf(error, 'It may have been removed.')}
+        description={messageOf(error, 'Please try again.')}
+        error={error}
         backTo="/companies"
         backLabel="All companies"
         onRetry={() => refetch()}

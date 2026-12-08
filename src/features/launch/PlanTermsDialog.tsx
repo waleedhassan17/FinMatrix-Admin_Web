@@ -22,6 +22,7 @@ import {
   type TermsDraft,
 } from '@/models/launchAdmin';
 import { getOfferedPlans, type PlanTerms } from '@/networks/superAdmin/launchAdminNetwork';
+import { ErrorBanner } from '@/components/layout/PageState';
 
 export interface PlanTermsDialogProps {
   open: boolean;
@@ -118,6 +119,9 @@ function TermsForm({
             options={offered.map((p) => ({ value: p.key, label: p.label }))}
             placeholder={plans.isLoading ? 'Loading plans…' : 'Choose a plan'}
           />
+          {!plans.data && plans.isError && (
+            <ErrorBanner error={plans.error} fallback="The plans could not be loaded." onRetry={() => plans.refetch()} />
+          )}
           <div className="grid gap-sm sm:grid-cols-2">
             <DateField
               label="Start date"

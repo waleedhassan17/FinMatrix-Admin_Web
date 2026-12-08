@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, X } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
+import { pollWhileOnline } from '@/app/queryClient';
 import { LogoMark } from '@/components/brand/LogoMark';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import { NAV_ITEMS } from '@/config/nav';
@@ -57,7 +58,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const { data: waiting } = useQuery({
     queryKey: ['revenue', 'summary'],
     queryFn: getPlatformRevenue,
-    refetchInterval: 60_000,
+    refetchInterval: pollWhileOnline(60_000),
     select: (summary) => summary.pendingSubmissions,
     // BILLING-DISABLED BUILD: there is no Payments page to badge.
     enabled: !BILLING_DISABLED_BUILD,
@@ -69,7 +70,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const { data: pendingCompanies } = useQuery({
     queryKey: ['platform', 'stats'],
     queryFn: getPlatformStats,
-    refetchInterval: 60_000,
+    refetchInterval: pollWhileOnline(60_000),
     select: (stats) => stats.companies.pending,
     enabled: BILLING_DISABLED_BUILD,
   });
@@ -79,13 +80,13 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const { data: trialQueue } = useQuery({
     queryKey: ['trials', 'counts'],
     queryFn: getTrialCounts,
-    refetchInterval: 60_000,
+    refetchInterval: pollWhileOnline(60_000),
     select: (c) => c.heldTrials + c.approvalRequests + c.activationRequests,
   });
   const { data: newDemos } = useQuery({
     queryKey: ['demos', 'list', { status: 'new', q: '', page: 1 }],
     queryFn: () => listDemoRequests({ status: 'new', page: 1, limit: 25 }),
-    refetchInterval: 60_000,
+    refetchInterval: pollWhileOnline(60_000),
     select: (l) => l.counts.new ?? 0,
   });
 
@@ -116,7 +117,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
         id="admin-sidebar"
         style={{ background: SIDEBAR_GRADIENT }}
         className={cn(
-          'fixed left-0 top-0 z-50 flex h-screen w-72 flex-col text-white shadow-xl transition-all duration-300',
+          'fixed left-0 top-(--connection-strip-h) z-50 flex h-[calc(100vh-var(--connection-strip-h))] w-72 flex-col text-white shadow-xl transition-all duration-300',
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
           collapsed ? 'lg:w-[72px]' : 'lg:w-64',
         )}

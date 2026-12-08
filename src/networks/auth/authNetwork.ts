@@ -4,10 +4,13 @@
 // One door. The console has no sign-up, no company onboarding and no portal
 // picker — a platform administrator is provisioned server-side.
 
+import type { AxiosRequestConfig } from 'axios';
+
 import {
   api,
   clearTokens,
   extractErrorCode,
+  getAccessToken,
   extractErrorMessage,
   setTokens,
   toApiError,
@@ -96,10 +99,10 @@ export const authLogin = async (
  * happily return it. Refusing here is what keeps a non-admin out of the
  * console without a sign-in ever happening.
  */
-export const authMe = async (): Promise<Identity> => {
+export const authMe = async (config?: AxiosRequestConfig): Promise<Identity> => {
   let raw: unknown;
   try {
-    const response = await api.get('/auth/me');
+    const response = await api.get('/auth/me', config);
     raw = unwrapEnvelope(response.data);
   } catch (e) {
     throw toApiError(e);
@@ -118,12 +121,18 @@ export const authMe = async (): Promise<Identity> => {
  */
 export const authSignOut = async (): Promise<void> => {
   markIntentionalSignOut();
+  // Cleared first, and the request carries the token it was captured with.
+  // Cleared after the request settled, a sign-in made in that window had its
+  // new tokens wiped.
+  const token = getAccessToken();
+  clearTokens();
+  if (!token) return;
   try {
-    await api.post('/auth/signout');
+    await api.post('/auth/signout', undefined, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
   } catch {
-    /* the local session is cleared regardless */
-  } finally {
-    clearTokens();
+    /* the local clear above is what actually matters */
   }
 };
 

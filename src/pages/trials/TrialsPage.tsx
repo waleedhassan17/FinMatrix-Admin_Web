@@ -75,7 +75,13 @@ export function TrialsPage() {
   const list = useQuery({
     queryKey: ['trials', 'list', { view, page, q }],
     queryFn: () => listTrials({ view, page, limit: PAGE_SIZE, search: q || undefined }),
-    placeholderData: keepPreviousData,
+    // The last page stays on screen while the next loads, within one tab only.
+    // Across tabs the buttons change meaning: a held trial's row under the
+    // activations tab's columns offered Activate while that tab loaded.
+    placeholderData: (previous, previousQuery) =>
+      (previousQuery?.queryKey[2] as { view?: TrialView } | undefined)?.view === view
+        ? keepPreviousData(previous)
+        : undefined,
   });
 
   const settle = (companyId: string) => {
@@ -271,12 +277,16 @@ export function TrialsPage() {
         })}
       </div>
 
-      {list.isError && <ErrorBanner error={list.error} fallback="The list could not be loaded." onRetry={() => list.refetch()} />}
+      {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
+      {list.isError && rows.length > 0 && <ErrorBanner error={list.error} fallback="The list could not be loaded." onRetry={() => list.refetch()} />}
 
       <DataTable
         columns={columnsFor(view) as never}
         data={rows}
         isLoading={list.isLoading}
+        error={list.isError ? list.error : undefined}
+        onRetry={() => list.refetch()}
+        errorFallback="The list could not be loaded."
         toolbar={<SearchInput value={text} onValueChange={setText} placeholder="Company, owner, email or phone" aria-label="Search" size="sm" />}
         empty={<p className="p-lg text-body-sm text-text-tertiary">Nothing in this queue.</p>}
       />

@@ -150,11 +150,15 @@ export function DemoRequestsPage() {
           </Chip>
         ))}
       </div>
-      {list.isError && <ErrorBanner error={list.error} fallback="The demo requests could not be loaded." onRetry={() => list.refetch()} />}
+      {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
+      {list.isError && (list.data?.items ?? []).length > 0 && <ErrorBanner error={list.error} fallback="The demo requests could not be loaded." onRetry={() => list.refetch()} />}
       <DataTable
         columns={columns as never}
         data={list.data?.items ?? []}
         isLoading={list.isLoading}
+        error={list.isError ? list.error : undefined}
+        onRetry={() => list.refetch()}
+        errorFallback="The demo requests could not be loaded."
         onRowClick={(r) => setOpenId(r.id)}
         toolbar={<SearchInput value={text} onValueChange={setText} placeholder="Name, business, phone or email" aria-label="Search" size="sm" />}
         empty={<p className="p-lg text-body-sm text-text-tertiary">No demo requests.</p>}
@@ -198,7 +202,9 @@ function DemoDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={d ? d.businessName : 'Demo request'} className="max-w-panel">
       <div className="flex flex-col gap-md overflow-y-auto px-lg py-md" data-testid="demo-drawer">
-        {!d ? (
+        {!d && detail.isError ? (
+          <ErrorBanner error={detail.error} fallback="This demo request could not be loaded." onRetry={() => detail.refetch()} />
+        ) : !d ? (
           <p className="text-body-sm text-text-tertiary">Loading…</p>
         ) : (
           <>

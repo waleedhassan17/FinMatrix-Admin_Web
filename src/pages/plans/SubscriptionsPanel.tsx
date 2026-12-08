@@ -117,7 +117,8 @@ export function SubscriptionsPanel() {
         </p>
       </div>
 
-      {isError && (
+      {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
+      {isError && rows.length > 0 && (
         <ErrorBanner
           error={error}
           fallback="Could not load subscriptions."
@@ -130,6 +131,9 @@ export function SubscriptionsPanel() {
           isLoading={isLoading}
           data={rows}
           columns={columns as never}
+          error={isError ? error : undefined}
+          onRetry={() => refetch()}
+          errorFallback="Could not load subscriptions."
           empty={
             <span className="text-body-sm text-text-tertiary">
               No subscription has been assigned manually.

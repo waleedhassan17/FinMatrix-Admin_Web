@@ -92,6 +92,17 @@ beforeEach(() => {
 });
 
 describe('Trials & approvals — held trials', () => {
+  it("switching tabs never shows the last tab's rows under the new tab's buttons", async () => {
+    wrap(<TrialsPage />, '/trials?view=held');
+    await screen.findByText('Lahore Mart');
+    // The activations list never answers: while it loads, no held row may sit
+    // under an Activate button.
+    net.listTrials.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole('button', { name: /^Activation/ }));
+    await waitFor(() => expect(screen.queryByText('Lahore Mart')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
+  });
+
   it('shows why it was held, from a demo, and approves the submission', async () => {
     wrap(<TrialsPage />, '/trials?view=held');
     expect(await screen.findByText('4 attempts from one network in 24 hours')).toBeInTheDocument();

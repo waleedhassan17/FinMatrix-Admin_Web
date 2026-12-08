@@ -12,6 +12,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { LogoMark } from '@/components/brand/LogoMark';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { SignInConnectionNotice } from '@/features/auth/SignInConnectionNotice';
+import { useSignInConnection } from '@/features/auth/useSignInConnection';
 import { authLogin } from '@/networks/auth/authNetwork';
 import { setIdentity } from '@/store/authSlice';
 import { useAppDispatch } from '@/store/store';
@@ -27,6 +29,7 @@ export function LoginPage() {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const connection = useSignInConnection();
 
   const signIn = useMutation({
     mutationFn: () => authLogin(identifier, password),
@@ -36,6 +39,9 @@ export function LoginPage() {
       navigate(from ?? '/dashboard', { replace: true });
     },
     onError: (e: Error) => {
+      // The connection stopped it: the details were never checked, so not a
+      // red "wrong password", and the password stays typed.
+      if (connection.capture(e)) return;
       setError(e.message);
       setPassword('');
     },
@@ -44,6 +50,7 @@ export function LoginPage() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    connection.clear();
     if (!identifier.trim() || !password) {
       setError('Enter your email and password.');
       return;
@@ -52,7 +59,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-[calc(100vh-var(--connection-strip-h))]">
       {/* The brand half. Hidden below lg, where it would push the form off the
           fold on a phone. */}
       <div
@@ -87,6 +94,8 @@ export function LoginPage() {
           <p className="mt-xxs text-body-sm text-text-secondary">
             Use your platform administrator account.
           </p>
+
+          <SignInConnectionNotice problem={connection.problem} className="mt-md" />
 
           {error && (
             <div

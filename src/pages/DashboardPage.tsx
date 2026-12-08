@@ -42,7 +42,9 @@ const QUEUE_PREVIEW = 5;
 
 type Registration = PlatformStats['recentRegistrations'][number];
 
-const count = (n: number | undefined): string => (n ?? 0).toLocaleString('en-US');
+/** A count, or "—" when its query failed: a failed load is not a zero. */
+const count = (n: number | undefined, loaded: boolean): string =>
+  loaded ? (n ?? 0).toLocaleString('en-US') : '—';
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -102,7 +104,9 @@ export function DashboardPage() {
             <p className="text-body-sm text-text-secondary">
               {queue.isLoading
                 ? 'Loading…'
-                : waitingTotal > 0
+                : !queue.data && queue.isError
+                  ? 'The queue could not be checked.'
+                  : waitingTotal > 0
                   ? `${waitingTotal} ${waitingTotal === 1 ? 'company is' : 'companies are'} waiting for a decision.`
                   : 'Nothing is waiting for a decision.'}
             </p>
@@ -124,7 +128,8 @@ export function DashboardPage() {
               <Skeleton key={i} className="h-12 w-full" />
             ))}
           </div>
-        ) : queue.isError ? (
+        ) : !queue.data && queue.isError ? (
+          // Data wins: a refetch that fails keeps the queue on screen.
           <div className="p-lg">
             <ErrorBanner
               error={queue.error}
@@ -181,39 +186,39 @@ export function DashboardPage() {
           <CountCell
             to="/companies"
             label="Companies"
-            value={count(companies?.total)}
+            value={count(companies?.total, !!companies)}
             loading={stats.isLoading}
           />
           <CountCell
             to="/companies?filter=active"
             label="Active"
-            value={count(companies?.active)}
+            value={count(companies?.active, !!companies)}
             tone="success"
             loading={stats.isLoading}
           />
           <CountCell
             to="/companies?filter=pending"
             label="Awaiting approval"
-            value={count(companies?.pending)}
+            value={count(companies?.pending, !!companies)}
             tone={companies?.pending ? 'warning' : 'default'}
             loading={stats.isLoading}
           />
           <CountCell
             to="/companies?filter=inactive"
             label="Deactivated"
-            value={count(companies?.suspended)}
+            value={count(companies?.suspended, !!companies)}
             loading={stats.isLoading}
           />
           <CountCell
             to="/companies?filter=rejected"
             label="Rejected"
-            value={count(companies?.rejected)}
+            value={count(companies?.rejected, !!companies)}
             loading={stats.isLoading}
           />
           <CountCell
             to="/companies"
             label="New this week"
-            value={count(companies?.recentWeek)}
+            value={count(companies?.recentWeek, !!companies)}
             loading={stats.isLoading}
           />
         </div>
@@ -225,7 +230,7 @@ export function DashboardPage() {
             <span>
               Payments to verify:{' '}
               <span className="text-label-md text-text-primary">
-                {count(revenue.data?.pendingSubmissions)}
+                {count(revenue.data?.pendingSubmissions, !!revenue.data)}
               </span>
             </span>
             <ArrowRight className="size-4" aria-hidden="true" />
@@ -236,39 +241,39 @@ export function DashboardPage() {
       {/* 2b ── Trials, demos and migrations ────────────────────────────── */}
       <Card className="overflow-hidden" data-testid="launch-tiles">
         <div className="grid grid-cols-2 gap-px bg-border-light sm:grid-cols-3 xl:grid-cols-6">
-          <CountCell to="/trials?view=active" label="Active trials" value={count(trials.data?.activeTrials)} loading={trials.isLoading} />
+          <CountCell to="/trials?view=active" label="Active trials" value={count(trials.data?.activeTrials, !!trials.data)} loading={trials.isLoading} />
           <CountCell
             to="/trials?view=active"
             label="Trials ending in 7 days"
-            value={count(trials.data?.trialsEndingIn7Days)}
+            value={count(trials.data?.trialsEndingIn7Days, !!trials.data)}
             tone={trials.data?.trialsEndingIn7Days ? 'warning' : 'default'}
             loading={trials.isLoading}
           />
           <CountCell
             to="/trials?view=held"
             label="Held trials"
-            value={count(trials.data?.heldTrials)}
+            value={count(trials.data?.heldTrials, !!trials.data)}
             tone={trials.data?.heldTrials ? 'warning' : 'default'}
             loading={trials.isLoading}
           />
           <CountCell
             to="/trials?view=activations"
             label="Activation requests"
-            value={count(trials.data?.activationRequests)}
+            value={count(trials.data?.activationRequests, !!trials.data)}
             tone={trials.data?.activationRequests ? 'warning' : 'default'}
             loading={trials.isLoading}
           />
           <CountCell
             to="/demo-requests?status=new"
             label="New demo requests"
-            value={count(demos.data?.counts.new ?? 0)}
+            value={count(demos.data?.counts.new, !!demos.data)}
             tone={demos.data?.counts.new ? 'warning' : 'default'}
             loading={demos.isLoading}
           />
           <CountCell
             to="/migrations?filter=stuck"
             label="Migrations stuck"
-            value={count(migrations.data?.stuck)}
+            value={count(migrations.data?.stuck, !!migrations.data)}
             tone={migrations.data?.stuck ? 'warning' : 'default'}
             loading={migrations.isLoading}
           />
@@ -289,7 +294,9 @@ export function DashboardPage() {
           onRowClick={(r) => navigate(`/companies/${r.id}`)}
           empty={
             <span className="text-body-sm text-text-tertiary">
-              No companies have registered yet.
+              {stats.isError
+                ? 'Shown once the statistics load.'
+                : 'No companies have registered yet.'}
             </span>
           }
           columns={[

@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
+import { whileOnline } from '@/app/queryClient';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Dialog } from '@/components/ui/Dialog';
@@ -37,6 +38,7 @@ import {
   type DeletionJob,
 } from '@/networks/superAdmin/launchAdminNetwork';
 import { formatDate } from '@/utils/date';
+import { ErrorBanner } from '@/components/layout/PageState';
 
 type TrialAction = 'extend' | 'end' | 'grant';
 
@@ -168,6 +170,10 @@ export function CompanyLaunchPanel({ company }: { company: CompanyDetail }) {
         <h2 className="mb-md text-h4 text-text-primary">Trial claims</h2>
         {claims.isLoading ? (
           <p className="text-body-sm text-text-tertiary">Loading…</p>
+        ) : !claims.data && claims.isError ? (
+          // Never "no trial has been claimed" on a failed load: that is what a
+          // reviewer reads before granting another one.
+          <ErrorBanner error={claims.error} fallback="The trial claims could not be loaded." onRetry={() => claims.refetch()} />
         ) : (claims.data ?? []).length === 0 ? (
           <p className="text-body-sm text-text-tertiary">No trial has been claimed by this company or its owner.</p>
         ) : (
@@ -291,7 +297,7 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
     enabled: !!job,
     refetchInterval: (q) => {
       const s = q.state.data?.status ?? job?.status;
-      return s === 'done' || s === 'completed' || s === 'failed' ? false : 1500;
+      return s === 'done' || s === 'completed' || s === 'failed' ? false : whileOnline(1500);
     },
   });
   const current = jobQ.data ?? job;
@@ -343,7 +349,7 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
           {p.isDemo && <li>Flagged demo/test</li>}
         </ul>
       ) : (
-        <p className="text-body-sm text-danger">The preview could not be loaded.</p>
+        <ErrorBanner error={preview.error} fallback="The preview could not be loaded." onRetry={() => preview.refetch()} />
       )}
       <label className="flex items-start gap-sm text-body-sm text-text-primary">
         <input type="checkbox" className="mt-[3px]" checked={allow} onChange={(e) => setAllowNewTrial(e.target.checked)} />
