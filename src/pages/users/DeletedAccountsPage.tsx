@@ -71,11 +71,15 @@ export function DeletedAccountsPage() {
   return (
     <div className="flex flex-col gap-lg">
       <PageHeader title="Deleted accounts" description="The record of every deletion, kept after the data is gone. Final backups last 30 days." />
-      {list.isError && <ErrorBanner error={list.error} fallback="The log could not be loaded." onRetry={() => list.refetch()} />}
+      {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
+      {list.isError && (list.data ?? []).length > 0 && <ErrorBanner error={list.error} fallback="The log could not be loaded." onRetry={() => list.refetch()} />}
       <DataTable
         columns={columns as never}
         data={list.data ?? []}
         isLoading={list.isLoading}
+        error={list.isError ? list.error : undefined}
+        onRetry={() => list.refetch()}
+        errorFallback="The log could not be loaded."
         empty={<p className="p-lg text-body-sm text-text-tertiary">Nothing has been deleted.</p>}
       />
     </div>

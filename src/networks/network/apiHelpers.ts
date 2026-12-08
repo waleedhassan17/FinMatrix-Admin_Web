@@ -3,7 +3,8 @@
 // ═══════════════════════════════════════════════════════
 // Ported from the customer site, which ported it from the app. The refresh
 // choreography, the error extractors and the ApiError class are kept
-// behaviourally identical so all three clients fail the same way.
+// behaviourally identical so all three clients fail the same way — including
+// a bad connection: only FinMatrix refusing the session signs out.
 //
 // Two things the tenant clients need and this one does not:
 //   - the x-company-id header. A platform admin has no company; the server
@@ -24,6 +25,25 @@ import {
   setTokens,
 } from '@/utils/storage';
 import { emitSessionExpired, isIntentionalSignOut } from '@/utils/authEvents';
+import {
+  isDeviceOffline,
+  reportApiOk,
+  reportApiUnreachable,
+  setHealthUrl,
+} from './connectivity';
+import {
+  connectivityCodeFor,
+  connectivityMessage,
+  isConnectivityError,
+  KEY_REUSED_CODE,
+  KEY_REUSED_MESSAGE,
+  offlineRequestError,
+  SAVE_IN_PROGRESS_CODE,
+  SAVE_IN_PROGRESS_MESSAGE,
+  SESSION_EXPIRED_CODE,
+  UNREACHABLE_CODE,
+  UNREACHABLE_MESSAGE,
+} from './networkErrors';
 
 // ★ BACKEND BASE URL ★
 // Production by default so a normal build is unchanged. Override to run
@@ -34,6 +54,11 @@ import { emitSessionExpired, isIntentionalSignOut } from '@/utils/authEvents';
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL?.trim() ||
   'https://finmatrix-api.duckdns.org/api/v1';
+
+// The connection monitor asks this public, unthrottled liveness route whether
+// FinMatrix is answering (networks/network/connectivity.ts). Only a string is
+// set here; nothing is fetched until the monitor is started.
+setHealthUrl(`${API_BASE_URL}/health`);
 
 // Re-exported so domain network files import everything from one module,
 // matching the app's convention.
@@ -49,6 +74,12 @@ export const api = axios.create({
 // ─── Request interceptor ────────────────────────────
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
+    // No network at all: say so now instead of after the 30 s timeout. The
+    // error looks like an unanswered request, so every caller treats it as
+    // one, and its message says what to do.
+    if (isDeviceOffline()) {
+      return Promise.reject(offlineRequestError(config));
+    }
     const token = getAccessToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -63,6 +94,12 @@ api.interceptors.request.use(
 // replayed with the new token. Without the queue, five parallel list requests
 // would fire five refreshes, and since refresh ROTATES the token server-side,
 // four of them would be rejected and log the user out.
+//
+// Tabs share the tokens (localStorage), so tabs also take turns: the refresh
+// runs under a Web Lock where the browser has one, and a tab that finds a
+// newer pair than the one its request used adopts it instead of refreshing
+// again. Without that, two tabs renewing at once spent the same refresh token
+// and the loser signed both out.
 let isRefreshing = false;
 let failedQueue: Array<{
   resolve: (token: string) => void;
@@ -80,9 +117,198 @@ const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue = [];
 };
 
+/** How long the refresh call may take before it counts as unanswered. */
+export const REFRESH_TIMEOUT_MS = 15_000;
+/** How long a tab waits for another tab's refresh before giving up on this try. */
+const REFRESH_LOCK_WAIT_MS = 20_000;
+const REFRESH_LOCK_NAME = 'finmatrix-token-refresh';
+
+/**
+ * 'refused': FinMatrix says the session is over. 'unreachable': FinMatrix did
+ * not answer. 'failed': it answered with neither a new pair nor a refusal (a
+ * 500, a 429). The tokens are untouched in the last two; `error` says what
+ * happened. `led` is true for the one caller that ran the refresh, so only it
+ * ends the session on a refusal.
+ */
+type RefreshOutcome = 'ok' | 'refused' | 'unreachable' | 'failed';
+interface RefreshResult {
+  outcome: RefreshOutcome;
+  token?: string;
+  error?: unknown;
+  led?: boolean;
+}
+
+/** The refusal a request gets when there is no session left to renew. */
+const refusal = (message: string): ApiError =>
+  Object.assign(new ApiError('Your session expired. Please sign in again.', SESSION_EXPIRED_CODE, 401), {
+    refreshRefused: true,
+    reason: message,
+  });
+
+/**
+ * A refresh FinMatrix REFUSED (the session is over) versus one that never got
+ * an answer (no network, a timeout, the API down or busy). Only a refusal may
+ * end the session.
+ */
+const refusedRefresh = (e: unknown): boolean => {
+  if ((e as { refreshRefused?: boolean } | null)?.refreshRefused) return true;
+  const status = axios.isAxiosError(e) ? e.response?.status : undefined;
+  return status === 400 || status === 401 || status === 403;
+};
+
+const failedRefresh = (e: unknown): RefreshResult => {
+  if (refusedRefresh(e)) return { outcome: 'refused', error: e };
+  if (isConnectivityError(e)) return { outcome: 'unreachable', error: e };
+  return { outcome: 'failed', error: e };
+};
+
+/** Run `fn` while holding the cross-tab refresh lock, when the browser has Web Locks. */
+const withRefreshLock = async <T,>(fn: () => Promise<T>): Promise<T> => {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks?.request) return fn();
+  const signal =
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(REFRESH_LOCK_WAIT_MS)
+      : undefined;
+  return locks.request(REFRESH_LOCK_NAME, signal ? { signal } : {}, fn) as Promise<T>;
+};
+
+/**
+ * A refusal of a token another tab has already rotated is not the end of the
+ * session: that tab saved the new pair, so use it.
+ */
+const adoptOrRefuse = (sentRefresh: string, error: unknown): RefreshResult => {
+  const storedRefresh = getRefreshToken();
+  const storedAccess = getAccessToken();
+  if (storedRefresh && storedAccess && storedRefresh !== sentRefresh) {
+    return { outcome: 'ok', token: storedAccess };
+  }
+  return { outcome: 'refused', error };
+};
+
+/** The refresh itself, run under the lock. */
+const runRefresh = async (sentAccess: string | null | undefined): Promise<RefreshResult> => {
+  // Another tab renewed while this request was out (or while this tab waited
+  // for the lock): its pair is already in storage.
+  const storedAccess = getAccessToken();
+  if (sentAccess !== undefined && storedAccess && storedAccess !== sentAccess) {
+    return { outcome: 'ok', token: storedAccess };
+  }
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return { outcome: 'refused', error: refusal('No refresh token') };
+  if (isDeviceOffline()) return { outcome: 'unreachable', error: offlineRequestError({}) };
+  try {
+    // Deliberately a bare axios call, not `api` — routing this through the
+    // instance would re-enter the response interceptor on failure.
+    const { data } = await axios.post(
+      `${API_BASE_URL}/auth/refresh-token`,
+      { refreshToken },
+      { timeout: REFRESH_TIMEOUT_MS },
+    );
+    reportApiOk();
+    const pair = (data?.data ?? data) as { accessToken?: string; refreshToken?: string } | undefined;
+    if (!pair?.accessToken || !pair.refreshToken) {
+      // The server has already spent the old token; keeping it would only
+      // delay the sign-out by one request.
+      return adoptOrRefuse(refreshToken, refusal('No token in refresh response'));
+    }
+    setTokens(pair.accessToken, pair.refreshToken);
+    return { outcome: 'ok', token: pair.accessToken };
+  } catch (e) {
+    if (refusedRefresh(e)) {
+      reportApiOk();
+      return adoptOrRefuse(refreshToken, e);
+    }
+    const result = failedRefresh(e);
+    if (result.outcome === 'unreachable') reportApiUnreachable();
+    else if (axios.isAxiosError(e) && e.response) reportApiOk();
+    return result;
+  }
+};
+
+/**
+ * Swap the refresh token for a new pair, once for every caller waiting on it.
+ *
+ * `sentAccess` is the access token the failed request carried: when storage
+ * already holds a different one, another tab has renewed, and that pair is
+ * used instead of refreshing again. Pass undefined to renew regardless (the
+ * company-created and company-approved moments).
+ */
+const refreshTokens = async (sentAccess?: string | null): Promise<RefreshResult> => {
+  if (isRefreshing) {
+    try {
+      const token = await new Promise<string>((resolve, reject) => {
+        failedQueue.push({ resolve, reject });
+      });
+      return { outcome: 'ok', token };
+    } catch (e) {
+      return failedRefresh(e);
+    }
+  }
+
+  // The lock is taken before the first await: taken later, a 401 arriving
+  // meanwhile started a second refresh with the same token, and rotation
+  // refused one of them.
+  isRefreshing = true;
+  try {
+    let result: RefreshResult;
+    try {
+      result = await withRefreshLock(() => runRefresh(sentAccess));
+    } catch (e) {
+      // The lock wait timed out (another tab hung): not this session's fault.
+      result = { outcome: 'failed', error: e };
+    }
+    if (result.outcome === 'ok' && result.token) processQueue(null, result.token);
+    else processQueue(result.error ?? new Error('Refresh failed'), null);
+    return { ...result, led: true };
+  } finally {
+    isRefreshing = false;
+  }
+};
+
+/** End the session after a refusal. */
+const endSession = (url: string) => {
+  clearTokens();
+  // Skipped for sign-out itself: that flow already resets state, and a
+  // "Session expired" toast would be wrong during an intentional exit.
+  if (!url.includes('/auth/signout') && !url.includes('/auth/logout')) {
+    emitSessionExpired();
+  }
+};
+
+/** The access token a request was sent with, from its Authorization header. */
+const bearerOf = (config: InternalAxiosRequestConfig | undefined): string | null => {
+  const header = config?.headers?.Authorization;
+  return typeof header === 'string' ? header.replace(/^Bearer\s+/i, '') : null;
+};
+
+/**
+ * Swap the refresh token for a new pair now, sharing the interceptor's
+ * single-flight lock. True when the session holds a fresh pair.
+ */
+export const refreshSessionTokens = async (): Promise<boolean> =>
+  (await refreshTokens()).outcome === 'ok';
+
+/** Answered requests mean FinMatrix is reachable; unanswered ones get checked. */
+const reportOutcome = (error: AxiosError | null) => {
+  if (!error) {
+    reportApiOk();
+    return;
+  }
+  // Refused before sending (offline) or cancelled by the page: says nothing
+  // about FinMatrix.
+  if (error.code === 'ERR_OFFLINE' || error.code === 'ERR_CANCELED') return;
+  if (isConnectivityError(error)) reportApiUnreachable();
+  else if (error.response) reportApiOk();
+};
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    reportOutcome(null);
+    return response;
+  },
   async (error: AxiosError) => {
+    reportOutcome(error);
     const originalRequest = error.config as
       | (InternalAxiosRequestConfig & { _retry?: boolean })
       | undefined;
@@ -100,7 +326,17 @@ api.interceptors.response.use(
       url.includes('/auth/signup') ||
       url.includes('/auth/refresh-token');
 
-    // ── Company no longer active (server gate) ──────────────────────────
+    // A suspended account, or sessions revoked by FinMatrix: no refresh can
+    // help, so sign out now and say why (SessionGate shows the message).
+    if (error.response?.status === 401 && !isAuthRoute) {
+      const code401 = extractErrorCode(error);
+      if (code401 === 'ACCOUNT_SUSPENDED' || code401 === 'SESSION_REVOKED') {
+        clearTokens();
+        emitSessionExpired();
+        return Promise.reject(error);
+      }
+    }
+
     // The user just signed out on purpose: a 401 on a request that was still
     // in flight is expected. Refreshing would fail (the refresh token was
     // revoked) and, worse, a late failure could clear the tokens of a sign-in
@@ -115,46 +351,20 @@ api.interceptors.response.use(
       !originalRequest._retry &&
       !isAuthRoute
     ) {
-      if (isRefreshing) {
-        return new Promise<string>((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        }).then((token) => {
-          originalRequest.headers.Authorization = `Bearer ${token}`;
-          return api(originalRequest);
-        });
-      }
-
       originalRequest._retry = true;
-      isRefreshing = true;
-
-      try {
-        const refreshToken = getRefreshToken();
-        if (!refreshToken) {
-          throw new Error('No refresh token');
-        }
-        // Deliberately a bare axios call, not `api` — routing this through the
-        // instance would re-enter this same interceptor on failure.
-        const { data } = await axios.post(`${API_BASE_URL}/auth/refresh-token`, {
-          refreshToken,
-        });
-        const newAccess: string = data.data.accessToken;
-        const newRefresh: string = data.data.refreshToken;
-        setTokens(newAccess, newRefresh);
-        processQueue(null, newAccess);
-        originalRequest.headers.Authorization = `Bearer ${newAccess}`;
+      const { outcome, token, error: refreshError, led } = await refreshTokens(
+        bearerOf(originalRequest),
+      );
+      if (outcome === 'ok' && token) {
+        originalRequest.headers.Authorization = `Bearer ${token}`;
         return api(originalRequest);
-      } catch (refreshError) {
-        processQueue(refreshError, null);
-        clearTokens();
-        // Skipped for sign-out itself: that flow already resets state, and a
-        // "Session expired" toast would be wrong during an intentional exit.
-        if (!url.includes('/auth/signout') && !url.includes('/auth/logout')) {
-          emitSessionExpired();
-        }
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
       }
+      // Only a refusal ends the session, and only once (by the caller that
+      // ran the refresh). No answer, a 500 or a 429 keeps the tokens: the
+      // next request renews again once FinMatrix answers, and this one fails
+      // as what it is.
+      if (outcome === 'refused' && led) endSession(url);
+      return Promise.reject(refreshError ?? error);
     }
 
     return Promise.reject(error);
@@ -170,13 +380,29 @@ export const extractErrorMessage = (error: unknown): string => {
       | string
       | undefined;
 
+    // No answer at all: no network, a timeout, DNS/TLS failure. Say which.
+    if (!error.response) return connectivityMessage(error);
+
     // A Heroku error page is HTML, not JSON — don't try to read fields off it.
     if (typeof data === 'string' && data.includes('<!DOCTYPE')) {
-      if (status === 502 || status === 503)
-        return 'Server is temporarily unavailable. Please try again in a moment.';
+      if (status === 502 || status === 503 || status === 504) return UNREACHABLE_MESSAGE;
       if (status === 500) return 'Internal server error. Please try again later.';
       return `Server error (${status}). Please try again later.`;
     }
+
+    // The throttler's own text is a class name ("ThrottlerException: Too Many
+    // Requests", and older servers label it INTERNAL_ERROR), so a plain 429
+    // gets our sentence; a 429 with its own code (EXPORT_RATE_LIMITED) keeps
+    // the server's specific one.
+    const serverCode =
+      typeof data === 'object' && data !== null ? (data as { error?: { code?: string } }).error?.code : undefined;
+    if (status === 429 && (!serverCode || serverCode === 'RATE_LIMIT' || serverCode === 'INTERNAL_ERROR')) {
+      return 'Too many attempts. Please wait a few minutes and try again.';
+    }
+
+    // Not the server's wording, which names a request header.
+    if (serverCode === SAVE_IN_PROGRESS_CODE) return SAVE_IN_PROGRESS_MESSAGE;
+    if (serverCode === KEY_REUSED_CODE) return KEY_REUSED_MESSAGE;
 
     if (typeof data === 'object' && data !== null) {
       // NestJS standard: { error: { message } }
@@ -191,13 +417,10 @@ export const extractErrorMessage = (error: unknown): string => {
     }
 
     if (status === 401) return 'Invalid email or password.';
-    if (status === 429) return 'Too many requests. Please wait a moment.';
     if (status === 403) return 'You do not have permission for this action.';
     if (status === 404) return 'Resource not found.';
-    if (status === 502 || status === 503)
-      return 'Server is temporarily unavailable. Please try again in a moment.';
+    if (status === 502 || status === 503 || status === 504) return UNREACHABLE_MESSAGE;
     if (status === 500) return 'Internal server error. Please try again later.';
-    if (!error.response) return 'Network error. Please check your connection.';
   }
   return (error as Error)?.message || 'An unexpected error occurred.';
 };
@@ -213,10 +436,17 @@ export const extractErrorMessage = (error: unknown): string => {
  */
 export const extractErrorCode = (error: unknown): string | undefined => {
   if (axios.isAxiosError(error)) {
+    // No answer: OFFLINE or UNREACHABLE, so pages can tell a dropped
+    // connection from a refusal (networks/network/networkErrors.ts).
+    if (!error.response) {
+      return error.code === 'ERR_CANCELED' ? error.code : connectivityCodeFor(error);
+    }
     const data = error.response?.data as
       | { error?: { code?: string }; code?: string }
       | undefined;
-    return data?.error?.code ?? data?.code;
+    const code = data?.error?.code ?? data?.code;
+    if (!code && isConnectivityError(error)) return UNREACHABLE_CODE;
+    return code;
   }
   return (error as { code?: string })?.code;
 };
@@ -252,12 +482,17 @@ export class ApiError extends Error {
  * Drop-in replacement for `new Error(extractErrorMessage(e))`.
  */
 export const toApiError = (error: unknown): ApiError =>
-  new ApiError(
-    extractErrorMessage(error),
-    extractErrorCode(error),
-    axios.isAxiosError(error) ? error.response?.status : undefined,
-    extractErrorDetails(error),
-  );
+  // Already one (a refusal from the refresh, an upload's error): rebuilding
+  // it would drop its status, and with it the difference between "not found"
+  // and "could not be loaded".
+  error instanceof ApiError
+    ? error
+    : new ApiError(
+        extractErrorMessage(error),
+        extractErrorCode(error),
+        axios.isAxiosError(error) ? error.response?.status : undefined,
+        extractErrorDetails(error),
+      );
 
 // ─── Response unwrapping ────────────────────────────
 /**

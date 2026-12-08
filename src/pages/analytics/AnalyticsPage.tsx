@@ -21,7 +21,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Card, SectionHeader } from '@/components/ui/Card';
 import { DataTable } from '@/components/ui/DataTable';
 import { StatTile } from '@/components/ui/StatTile';
-import { ErrorBanner } from '@/components/layout/PageState';
+import { ErrorBanner, PageMessage } from '@/components/layout/PageState';
 import { formatDayMonth } from '@/utils/date';
 import { cn } from '@/lib/cn';
 import {
@@ -36,6 +36,7 @@ import {
 import { getPlatformRevenue } from '@/networks/superAdmin/submissionNetwork';
 import { CHART_SERIES, colors, typography } from '@/theme/tokens';
 import { compactMoney, formatMoney } from '@/utils/money';
+import { messageOf } from '@/utils/errorMessage';
 
 // Read from tokens rather than inlined, which is also what keeps
 // scripts/check-design-tokens.js quiet.
@@ -55,12 +56,33 @@ export function AnalyticsPage() {
   const trend = trendPct(data?.monthly);
   const total = data?.totalMinorUnits ?? 0;
 
+  const header = (
+    <PageHeader
+      title="Revenue"
+      description="Collected from approved payment submissions."
+    />
+  );
+
+  // A failed first load is not Rs 0 and "Nothing collected yet": say why,
+  // and show nothing that reads as a figure.
+  if (!data && isError) {
+    return (
+      <div className="flex flex-col gap-lg">
+        {header}
+        <PageMessage
+          tone="error"
+          title="Revenue could not be loaded"
+          description={messageOf(error, 'Please try again.')}
+          error={error}
+          onRetry={() => refetch()}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-lg">
-      <PageHeader
-        title="Revenue"
-        description="Collected from approved payment submissions."
-      />
+      {header}
 
       {isError && (
         <ErrorBanner

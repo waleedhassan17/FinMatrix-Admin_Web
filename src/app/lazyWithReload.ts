@@ -32,8 +32,18 @@
 // broken deploy) would reload, fail, reload — an infinite refresh loop, a far
 // worse experience than the error screen it was trying to avoid. The sentinel
 // below is what remembers "we already tried that".
+//
+// OFFLINE IS NOT A STALE DEPLOY. Rung 2 only runs when the site itself answers.
+// Offline (or with FinMatrix's host unreachable), a reload swaps the tab for the
+// browser's own offline page and loses the app — and spends the one reload a
+// later deploy would need. So the loader throws a ChunkConnectionError instead,
+// and the route's error screen says the connection is why and reloads by
+// itself once it is back.
 
 import { lazy, type ComponentType } from 'react';
+
+import { looksOffline } from '@/networks/network/connectivity';
+import { OFFLINE_CODE, UNREACHABLE_CODE } from '@/networks/network/networkErrors';
 
 /**
  * Marks that a reload has already been spent on a failed chunk.
@@ -75,55 +85,100 @@ function clearReloadMarker(): void {
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+/** How long to wait for the site's own answer before calling it unreachable. */
+const SITE_CHECK_MS = 3_000;
+
+/**
+ * A page's code could not be fetched because of the connection, not a deploy.
+ * `code` is OFFLINE or UNREACHABLE, so the error screen can word it and
+ * isConnectivityError() recognises it.
+ */
+export class ChunkConnectionError extends Error {
+  readonly code: typeof OFFLINE_CODE | typeof UNREACHABLE_CODE;
+  readonly cause: unknown;
+
+  constructor(cause: unknown, code: typeof OFFLINE_CODE | typeof UNREACHABLE_CODE) {
+    super(cause instanceof Error ? cause.message : 'A page could not be loaded.');
+    this.name = 'ChunkConnectionError';
+    this.code = code;
+    this.cause = cause;
+  }
+}
+
+/**
+ * Whether the site that serves the app answers at all: any response counts.
+ * False offline, or when nothing answers within SITE_CHECK_MS.
+ */
+async function siteAnswers(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (typeof fetch !== 'function') return true;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = setTimeout(() => controller?.abort(), SITE_CHECK_MS);
+  try {
+    await fetch(`${window.location.origin}/`, { method: 'HEAD', cache: 'no-store', signal: controller?.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Long enough to outlast a blip, short enough to read as a slow page load. */
 const RETRY_DELAY_MS = 500;
 
 type Loader<T extends ComponentType<unknown>> = () => Promise<{ default: T }>;
 
 /**
- * Drop-in replacement for React.lazy that survives a deploy landing mid-session.
+ * The loader behind lazyWithReload, exported for its tests: load the chunk,
+ * retry once, then reload — or, when the connection is why, throw a
+ * ChunkConnectionError and keep the app.
  *
  * The returned promise deliberately never resolves on the reload path: the
  * document is being replaced, and resolving would let React render against a
  * page that is on its way out.
  */
-export function lazyWithReload<T extends ComponentType<unknown>>(
-  loader: Loader<T>,
-) {
-  return lazy(async () => {
+export async function loadWithReload<T>(loader: () => Promise<T>): Promise<T> {
+  try {
+    const mod = await loader();
+    // A chunk loaded, so whatever went wrong before is behind us. Clearing
+    // here — rather than on boot — keeps the app's one reload available for a
+    // *later* deploy in the same long-lived tab.
+    clearReloadMarker();
+    return mod;
+  } catch (firstError) {
+    // Rung 1: one honest retry.
+    await wait(RETRY_DELAY_MS);
     try {
       const mod = await loader();
-      // A chunk loaded, so whatever went wrong before is behind us. Clearing
-      // here — rather than on boot — keeps the app's one reload available for a
-      // *later* deploy in the same long-lived tab.
       clearReloadMarker();
       return mod;
-    } catch (firstError) {
-      // Rung 1: one honest retry.
-      await wait(RETRY_DELAY_MS);
-      try {
-        const mod = await loader();
-        clearReloadMarker();
-        return mod;
-      } catch (secondError) {
-        // Rung 3 (checked before 2): we already spent the reload. Let the error
-        // boundary render rather than starting a refresh loop.
-        if (reloadAlreadyAttempted()) {
-          throw secondError;
-        }
-
-        // Rung 2: the chunk is almost certainly gone from the server. Get a
-        // fresh index.html and the current hashes with it.
-        console.warn(
-          '[lazyWithReload] chunk failed to load twice; reloading for a fresh build',
-          firstError,
-        );
-        markReloadAttempted();
-        window.location.reload();
-
-        // Hang until the document goes away. See the note above.
-        return new Promise<never>(() => {});
+    } catch (secondError) {
+      // Not a deploy: the connection. Keep the app and the one reload; the
+      // route's error screen reloads by itself when the connection is back.
+      if (!(await siteAnswers())) {
+        throw new ChunkConnectionError(secondError, looksOffline() ? OFFLINE_CODE : UNREACHABLE_CODE);
       }
+
+      // Rung 3 (checked before 2): we already spent the reload. Let the error
+      // boundary render rather than starting a refresh loop.
+      if (reloadAlreadyAttempted()) {
+        throw secondError;
+      }
+
+      // Rung 2: the chunk is almost certainly gone from the server. Get a
+      // fresh index.html and the current hashes with it.
+      console.warn('[lazyWithReload] chunk failed to load twice; reloading for a fresh build', firstError);
+      markReloadAttempted();
+      window.location.reload();
+
+      // Hang until the document goes away. See the note above.
+      return new Promise<never>(() => {});
     }
-  });
+  }
+}
+
+/** Drop-in replacement for React.lazy that survives a deploy landing mid-session. */
+export function lazyWithReload<T extends ComponentType<unknown>>(loader: Loader<T>) {
+  return lazy(() => loadWithReload(loader));
 }

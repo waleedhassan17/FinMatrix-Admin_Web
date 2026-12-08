@@ -47,7 +47,7 @@ export function PlansPage() {
 
       <Tabs defaultValue="catalogue">
         <TabsList>
-          <TabsTrigger value="catalogue" count={plans.length}>
+          <TabsTrigger value="catalogue" count={data ? plans.length : undefined}>
             Catalogue
           </TabsTrigger>
           <TabsTrigger value="subscriptions">Subscriptions</TabsTrigger>
@@ -79,7 +79,7 @@ export function PlansPage() {
           <Skeleton className="h-64 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>
-      ) : plans.length === 0 ? (
+      ) : isError && plans.length === 0 ? null : plans.length === 0 ? (
         <Card className="p-xxl text-center">
           <p className="text-body-md text-text-secondary">
             The server returned no plans.

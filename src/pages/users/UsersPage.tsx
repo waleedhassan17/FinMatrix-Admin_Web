@@ -150,11 +150,15 @@ export function UsersPage() {
   return (
     <div className="flex flex-col gap-lg">
       <PageHeader title="Users" description="Everyone with a FinMatrix login. Suspending signs them out everywhere at once." />
-      {list.isError && <ErrorBanner error={list.error} fallback="Users could not be loaded." onRetry={() => list.refetch()} />}
+      {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
+      {list.isError && (list.data?.items ?? []).length > 0 && <ErrorBanner error={list.error} fallback="Users could not be loaded." onRetry={() => list.refetch()} />}
       <DataTable
         columns={columns as never}
         data={list.data?.items ?? []}
         isLoading={list.isLoading}
+        error={list.isError ? list.error : undefined}
+        onRetry={() => list.refetch()}
+        errorFallback="Users could not be loaded."
         toolbar={<SearchInput value={text} onValueChange={setText} placeholder="Name, email, username, phone or company" aria-label="Search users" size="sm" />}
         empty={<p className="p-lg text-body-sm text-text-tertiary">No users found.</p>}
       />

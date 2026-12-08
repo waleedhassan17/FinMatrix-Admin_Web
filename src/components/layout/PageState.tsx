@@ -1,10 +1,21 @@
-import { AlertTriangle, FileQuestion, RotateCw } from 'lucide-react';
+import { AlertTriangle, CloudOff, FileQuestion, RotateCw, WifiOff } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { CONNECTION } from '@/config/connectionStrings';
+import { useConnection } from '@/hooks/useConnection';
+import { connectionProblem } from '@/hooks/useConnectionProblem';
+import { cn } from '@/lib/cn';
+import { retryNow } from '@/networks/network/connectivity';
 import { messageOf } from '@/utils/errorMessage';
+
+/** Try again: ask FinMatrix now (so the strip catches up) and reload. */
+const retryWithProbe = (onRetry: () => void) => () => {
+  void retryNow();
+  onRetry();
+};
 
 /**
  * A record page while it loads: header, a sheet and a rail, in their real
@@ -47,7 +58,14 @@ export function DetailPageSkeleton({ rail = true }: { rail?: boolean }) {
   );
 }
 
-/** Not found, or failed to load — with a way out, and a retry when it can help. */
+/**
+ * Not found, or failed to load — with a way out, and a retry when it can help.
+ *
+ * Pass the load's `error`: when the connection is the cause, the page says
+ * so ("You're offline", "Can't reach FinMatrix") instead of the caller's
+ * title, and that it loads by itself once the connection is back (TanStack
+ * Query refetches failed queries on reconnect).
+ */
 export function PageMessage({
   title,
   description,
@@ -55,6 +73,7 @@ export function PageMessage({
   backLabel,
   onRetry,
   tone = 'notFound',
+  error,
 }: {
   title: string;
   description?: string;
@@ -62,26 +81,37 @@ export function PageMessage({
   backLabel?: string;
   onRetry?: () => void;
   tone?: 'notFound' | 'error';
+  error?: unknown;
 }) {
-  const Icon = tone === 'error' ? AlertTriangle : FileQuestion;
+  const connection = useConnection();
+  const problem = error !== undefined ? connectionProblem(error, connection) : null;
+  const Icon = problem === 'offline' ? WifiOff : problem ? CloudOff : tone === 'error' ? AlertTriangle : FileQuestion;
+  const shownTitle = problem === 'offline' ? CONNECTION.offlineTitle : problem ? CONNECTION.unreachableTitle : title;
+  const shownDescription =
+    problem === 'offline' ? CONNECTION.offlineBody : problem ? CONNECTION.unreachableBody : description;
   return (
-    <Card className="mx-auto flex w-full max-w-panel flex-col items-center px-xl py-xxxl text-center">
+    <Card
+      role={problem ? 'status' : undefined}
+      className="mx-auto flex w-full max-w-panel flex-col items-center px-xl py-xxxl text-center"
+    >
       <span
         className={
-          tone === 'error'
-            ? 'flex size-12 items-center justify-center rounded-full bg-danger-lighter text-danger'
-            : 'flex size-12 items-center justify-center rounded-full bg-primary-50 text-primary'
+          problem
+            ? 'flex size-12 items-center justify-center rounded-full bg-neutral-100 text-text-secondary'
+            : tone === 'error'
+              ? 'flex size-12 items-center justify-center rounded-full bg-danger-lighter text-danger'
+              : 'flex size-12 items-center justify-center rounded-full bg-primary-50 text-primary'
         }
       >
         <Icon className="size-6" aria-hidden="true" />
       </span>
-      <p className="mt-md text-h4 text-text-primary">{title}</p>
-      {description && <p className="mt-xxs text-body-sm text-text-secondary">{description}</p>}
+      <p className="mt-md text-h4 text-text-primary">{shownTitle}</p>
+      {shownDescription && <p className="mt-xxs text-body-sm text-text-secondary">{shownDescription}</p>}
       <div className="mt-lg flex flex-wrap justify-center gap-xs">
         {onRetry && (
-          <Button variant="secondary" size="sm" onClick={onRetry}>
+          <Button variant="secondary" size="sm" onClick={problem ? retryWithProbe(onRetry) : onRetry}>
             <RotateCw className="size-4" />
-            Try again
+            {CONNECTION.tryAgain}
           </Button>
         )}
         {backTo && (
@@ -117,22 +147,31 @@ export function ErrorBanner({
   fallback: string;
   onRetry?: () => void;
 }) {
+  const connection = useConnection();
+  // The connection's failures are not the console's: said plainly, in the
+  // top strip's words, and not in red.
+  const problem = connectionProblem(error, connection);
+  const Icon = problem === 'offline' ? WifiOff : problem ? CloudOff : AlertTriangle;
   return (
     <div
-      role="alert"
-      className="flex items-start gap-sm rounded-md bg-danger-lighter p-sm"
+      role={problem ? 'status' : 'alert'}
+      className={cn('flex items-start gap-sm rounded-md p-sm', problem ? 'bg-neutral-100' : 'bg-danger-lighter')}
     >
-      <AlertTriangle
-        className="mt-[2px] size-4 shrink-0 text-danger"
+      <Icon
+        className={cn('mt-[2px] size-4 shrink-0', problem ? 'text-text-secondary' : 'text-danger')}
         aria-hidden="true"
       />
-      <p className="flex-1 text-body-sm text-danger">
-        {messageOf(error, fallback)}
+      <p className={cn('flex-1 text-body-sm', problem ? 'text-text-secondary' : 'text-danger')}>
+        {problem === 'offline'
+          ? CONNECTION.sectionOffline
+          : problem
+            ? CONNECTION.sectionUnreachable
+            : messageOf(error, fallback)}
       </p>
       {onRetry && (
-        <Button variant="text" size="sm" onClick={onRetry}>
+        <Button variant="text" size="sm" onClick={problem ? retryWithProbe(onRetry) : onRetry}>
           <RotateCw className="size-4" aria-hidden="true" />
-          Try again
+          {CONNECTION.tryAgain}
         </Button>
       )}
     </div>

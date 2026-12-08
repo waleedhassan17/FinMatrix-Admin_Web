@@ -15,6 +15,9 @@ export function Providers({ children }: { children: ReactNode }) {
         {children}
         <Toaster
           position="top-right"
+          // Below the connection strip while it shows (it sets the variable).
+          offset={{ top: 'calc(24px + var(--connection-strip-h))', right: 24, bottom: 24, left: 24 }}
+          mobileOffset={{ top: 'calc(16px + var(--connection-strip-h))', right: 16, bottom: 16, left: 16 }}
           toastOptions={{
             style: {
               background: colors.surface,

@@ -109,11 +109,15 @@ export function MigrationsPage() {
           </Chip>
         ))}
       </div>
-      {list.isError && <ErrorBanner error={list.error} fallback="Migrations could not be loaded." onRetry={() => list.refetch()} />}
+      {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
+      {list.isError && (list.data?.items ?? []).length > 0 && <ErrorBanner error={list.error} fallback="Migrations could not be loaded." onRetry={() => list.refetch()} />}
       <DataTable
         columns={columns as never}
         data={list.data?.items ?? []}
         isLoading={list.isLoading}
+        error={list.isError ? list.error : undefined}
+        onRetry={() => list.refetch()}
+        errorFallback="Migrations could not be loaded."
         onRowClick={(r) => setOpenId(r.id)}
         toolbar={<SearchInput value={text} onValueChange={setText} placeholder="Reference or company" aria-label="Search" size="sm" />}
         empty={<p className="p-lg text-body-sm text-text-tertiary">No migrations.</p>}
@@ -132,7 +136,9 @@ function MigrationDetailDialog({ id, onClose }: { id: string; onClose: () => voi
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={m ? `${m.reference} · ${m.companyName ?? ''}` : 'Migration'} className="max-w-panel">
       <div className="flex flex-col gap-md overflow-y-auto px-lg py-md">
-        {!m ? (
+        {!m && q.isError ? (
+          <ErrorBanner error={q.error} fallback="This migration could not be loaded." onRetry={() => q.refetch()} />
+        ) : !m ? (
           <p className="text-body-sm text-text-tertiary">Loading…</p>
         ) : (
           <>

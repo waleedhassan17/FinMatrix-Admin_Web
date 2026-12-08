@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Suspense, useEffect } from 'react';
 import {
   createBrowserRouter,
   Navigate,
@@ -16,6 +16,10 @@ import {
 import { AppLayout } from '@/features/shell/AppLayout';
 import { reportError } from '@/app/observability';
 import { Spinner } from '@/components/ui/Spinner';
+import { CONNECTION } from '@/config/connectionStrings';
+import { ConnectionStrip } from '@/features/shell/ConnectionStrip';
+import { useConnection, useOnReconnect } from '@/hooks/useConnection';
+import { isChunkLoadError, isConnectivityError, OFFLINE_CODE } from '@/networks/network/networkErrors';
 
 import {
   AnalyticsPage,
@@ -38,7 +42,7 @@ import {
 function RouteFallback() {
   return (
     <div
-      className="flex min-h-screen items-center justify-center bg-background"
+      className="flex min-h-[calc(100vh-var(--connection-strip-h))] items-center justify-center bg-background"
       aria-busy="true"
     >
       <Spinner />
@@ -46,17 +50,57 @@ function RouteFallback() {
   );
 }
 
+/**
+ * lazyWithReload has already retried by the time anything reaches here. When
+ * the connection is why (offline, or the site not answering), it kept its one
+ * reload and this screen says so, then reloads by itself once the connection
+ * is back. Otherwise recovery failed and Reload is the way on.
+ */
 function RouteError() {
   const error = useRouteError();
-  reportError(error, { boundary: 'route' });
+  const connection = useConnection();
+  // A page's code that could not be fetched because of the connection: not a
+  // bug, so worded as the connection and not reported.
+  const connectionCase =
+    isConnectivityError(error) || (isChunkLoadError(error) && connection !== 'online');
+  const offline =
+    connection === 'offline' || (error as { code?: unknown } | null)?.code === OFFLINE_CODE;
+
+  useEffect(() => {
+    if (connectionCase) return;
+    reportError(error, { boundary: 'route' });
+    // Once per error: the connection changing re-renders this screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
+
+  // Back online: load the page that was asked for, by itself.
+  useOnReconnect(() => {
+    if (connectionCase) window.location.reload();
+  });
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-lg">
-      <div className="w-full max-w-form rounded-lg bg-surface p-xl text-center shadow-card">
-        <h1 className="text-h3 text-text-primary">Something went wrong</h1>
+    <div className="flex min-h-[calc(100vh-var(--connection-strip-h))] items-center justify-center bg-background p-lg">
+      <div
+        role={connectionCase ? 'status' : undefined}
+        className="w-full max-w-form rounded-lg bg-surface p-xl text-center shadow-card"
+      >
+        <h1 className="text-h3 text-text-primary">
+          {connectionCase
+            ? offline
+              ? CONNECTION.offlineTitle
+              : CONNECTION.unreachableTitle
+            : 'Something went wrong'}
+        </h1>
         <p className="mt-xs text-body-sm text-text-secondary">
-          The page could not be loaded.
+          {connectionCase ? CONNECTION.routeOfflineBody : 'The page could not be loaded.'}
         </p>
-        <Button className="mt-lg" onClick={() => window.location.reload()}>
+        {/* Offline it waits: a reload now would only open the browser's own
+            offline page. */}
+        <Button
+          className="mt-lg"
+          onClick={() => window.location.reload()}
+          disabled={connection === 'offline'}
+        >
           Reload
         </Button>
       </div>
@@ -67,11 +111,16 @@ function RouteError() {
 /** Boot the session once, above everything that reads it. */
 function Root() {
   return (
-    <SessionGate>
-      <Suspense fallback={<RouteFallback />}>
-        <Outlet />
-      </Suspense>
-    </SessionGate>
+    <>
+      {/* First, above everything a route draws: the sign-in screen, the boot
+          screen and the shell all sit under it. */}
+      <ConnectionStrip />
+      <SessionGate>
+        <Suspense fallback={<RouteFallback />}>
+          <Outlet />
+        </Suspense>
+      </SessionGate>
+    </>
   );
 }
 

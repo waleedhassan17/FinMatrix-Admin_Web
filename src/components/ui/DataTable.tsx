@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-table';
 import type { ReactNode } from 'react';
 
+import { ErrorBanner } from '@/components/layout/PageState';
 import { cn } from '@/lib/cn';
 
 interface DataTableProps<T> {
@@ -15,6 +16,15 @@ interface DataTableProps<T> {
   isLoading?: boolean;
   /** Shown when there is no data and nothing is loading. */
   empty?: ReactNode;
+  /**
+   * The load's error. With no rows, it replaces `empty`: an empty message
+   * under a failed load reads as a fact. Rows already shown stay.
+   */
+  error?: unknown;
+  /** Try again, offered with `error`. */
+  onRetry?: () => void;
+  /** The list's own words for a failure that is not the connection's. */
+  errorFallback?: string;
   /** Rendered above the header row — a filter strip, a summary bar. */
   toolbar?: ReactNode;
   className?: string;
@@ -34,6 +44,9 @@ export function DataTable<T>({
   onRowClick,
   isLoading,
   empty,
+  error,
+  onRetry,
+  errorFallback = 'This list could not be loaded.',
   toolbar,
   className,
 }: DataTableProps<T>) {
@@ -90,6 +103,12 @@ export function DataTable<T>({
                   ))}
                 </tr>
               ))
+            ) : data.length === 0 && error ? (
+              <tr>
+                <td colSpan={colCount} className="px-md py-xxl text-left">
+                  <ErrorBanner error={error} fallback={errorFallback} onRetry={onRetry} />
+                </td>
+              </tr>
             ) : data.length === 0 ? (
               <tr>
                 <td colSpan={colCount} className="px-md py-xxl text-center">
