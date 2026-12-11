@@ -18,6 +18,7 @@ import {
 } from '@/networks/network/apiHelpers';
 import { clearIntentionalSignOut, markIntentionalSignOut } from '@/utils/authEvents';
 import type { AdminUser, Identity, UserRole } from '@/types';
+import { ADMIN_WEB_DEVICE } from '@/networks/auth/clientDevice';
 
 /** A refusal this client decided, as opposed to one the server sent. */
 export class AuthError extends Error {
@@ -70,6 +71,8 @@ export const authLogin = async (
       email: identifier.trim(),
       password,
       portal: 'admin',
+      // Names this browser in the account's list of signed-in devices.
+      device: ADMIN_WEB_DEVICE,
     });
     raw = unwrapEnvelope(response.data);
   } catch (e) {
