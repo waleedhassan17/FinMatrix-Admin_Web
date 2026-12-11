@@ -53,7 +53,16 @@ const refreshFailure = (status?: number) =>
     undefined,
     undefined,
     status
-      ? { status, statusText: '', headers: {}, config: { headers: new AxiosHeaders() }, data: {} }
+      ? {
+          status,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          // FinMatrix refuses in its own envelope; other statuses carry none.
+          data: [400, 401, 403].includes(status)
+            ? { success: false, error: { code: 'INVALID_TOKEN', message: 'Refresh token has been revoked or expired' } }
+            : {},
+        }
       : undefined,
   );
 
