@@ -57,6 +57,7 @@ describe('authLogin', () => {
       email: 'platform@finmatrix.app',
       password: 'pw',
       portal: 'admin',
+      device: { client: 'admin-web', platform: 'web' },
     });
     expect(storeTokens).toHaveBeenCalledWith('access', 'refresh');
   });

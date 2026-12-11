@@ -14,6 +14,7 @@ import { Card, SectionHeader } from '@/components/ui/Card';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Switch } from '@/components/ui/Field';
 import { KeyValueList } from '@/components/ui/KeyValueList';
+import { DevicesCard } from '@/features/auth/DevicesCard';
 import { useSignOut } from '@/features/auth/useSignOut';
 import { useSettle } from '@/features/platform/invalidation';
 import type { ExpiryScanResult } from '@/models/platform';
@@ -170,6 +171,8 @@ export function SettingsPage() {
           </Button>
         </div>
       </Card>
+
+      <DevicesCard />
 
       <Card className="p-lg">
         <SectionHeader title="Maintenance" />

@@ -44,6 +44,7 @@ import {
   UNREACHABLE_CODE,
   UNREACHABLE_MESSAGE,
 } from './networkErrors';
+import { ADMIN_WEB_DEVICE } from '@/networks/auth/clientDevice';
 
 // ★ BACKEND BASE URL ★
 // Production by default so a normal build is unchanged. Override to run
@@ -223,7 +224,8 @@ const runRefresh = async (sentAccess: string | null | undefined): Promise<Refres
     // instance would re-enter the response interceptor on failure.
     const { data } = await axios.post(
       `${API_BASE_URL}/auth/refresh-token`,
-      { refreshToken },
+      // Keeps this browser's row in "Signed-in devices" current (an older server drops it).
+      { refreshToken, device: ADMIN_WEB_DEVICE },
       { timeout: REFRESH_TIMEOUT_MS },
     );
     const pair = (data?.data ?? data) as { accessToken?: string; refreshToken?: string } | undefined;
