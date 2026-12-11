@@ -146,15 +146,36 @@ const refusal = (message: string): ApiError =>
   });
 
 /**
+ * FinMatrix's own error body, `{ success: false, error: { code } }`. A Wi-Fi
+ * sign-in page, a proxy or a carrier's page never sends one.
+ */
+const isFinMatrixError = (data: unknown): boolean =>
+  typeof (data as { error?: { code?: unknown } } | null)?.error?.code === 'string';
+
+/**
  * A refresh FinMatrix REFUSED (the session is over) versus one that never got
- * an answer (no network, a timeout, the API down or busy). Only a refusal may
- * end the session.
+ * an answer, or got one from something other than FinMatrix. Only FinMatrix
+ * saying no may end the session: a 400/401/403 in its own error body. The
+ * same statuses from a captive portal or a proxy used to sign people out.
  */
 const refusedRefresh = (e: unknown): boolean => {
   if ((e as { refreshRefused?: boolean } | null)?.refreshRefused) return true;
-  const status = axios.isAxiosError(e) ? e.response?.status : undefined;
-  return status === 400 || status === 401 || status === 403;
+  if (!axios.isAxiosError(e)) return false;
+  const status = e.response?.status;
+  return (status === 400 || status === 401 || status === 403) && isFinMatrixError(e.response?.data);
 };
+
+/** Marks the error every caller gets when FinMatrix ended the session (bootOutcome.ts reads it). */
+const markSessionEnded = (e: unknown): void => {
+  if (e && typeof e === 'object') Object.assign(e, { sessionEnded: true });
+};
+
+/**
+ * An answer to the refresh that carried no tokens. FinMatrix never answers
+ * that way; a Wi-Fi sign-in page answers 200 with its own HTML. The request
+ * may never have reached FinMatrix, so the session is kept.
+ */
+const notFromFinMatrix = (): ApiError => new ApiError(UNREACHABLE_MESSAGE, UNREACHABLE_CODE);
 
 const failedRefresh = (e: unknown): RefreshResult => {
   if (refusedRefresh(e)) return { outcome: 'refused', error: e };
@@ -205,13 +226,16 @@ const runRefresh = async (sentAccess: string | null | undefined): Promise<Refres
       { refreshToken },
       { timeout: REFRESH_TIMEOUT_MS },
     );
-    reportApiOk();
     const pair = (data?.data ?? data) as { accessToken?: string; refreshToken?: string } | undefined;
     if (!pair?.accessToken || !pair.refreshToken) {
-      // The server has already spent the old token; keeping it would only
-      // delay the sign-out by one request.
-      return adoptOrRefuse(refreshToken, refusal('No token in refresh response'));
+      // Not FinMatrix's answer (a Wi-Fi sign-in page): another tab's pair if
+      // there is one, else keep the session and say FinMatrix is unreachable.
+      const adopted = adoptOrRefuse(refreshToken, null);
+      if (adopted.outcome === 'ok') return adopted;
+      reportApiUnreachable();
+      return { outcome: 'unreachable', error: notFromFinMatrix() };
     }
+    reportApiOk();
     setTokens(pair.accessToken, pair.refreshToken);
     return { outcome: 'ok', token: pair.accessToken };
   } catch (e) {
@@ -258,6 +282,7 @@ const refreshTokens = async (sentAccess?: string | null): Promise<RefreshResult>
       // The lock wait timed out (another tab hung): not this session's fault.
       result = { outcome: 'failed', error: e };
     }
+    if (result.outcome === 'refused') markSessionEnded(result.error);
     if (result.outcome === 'ok' && result.token) processQueue(null, result.token);
     else processQueue(result.error ?? new Error('Refresh failed'), null);
     return { ...result, led: true };
@@ -333,6 +358,7 @@ api.interceptors.response.use(
       if (code401 === 'ACCOUNT_SUSPENDED' || code401 === 'SESSION_REVOKED') {
         clearTokens();
         emitSessionExpired();
+        markSessionEnded(error);
         return Promise.reject(error);
       }
     }
@@ -468,6 +494,8 @@ export class ApiError extends Error {
   code?: string;
   status?: number;
   details?: unknown;
+  /** FinMatrix ended the session (a refused refresh, a suspension); the boot check signs out on it. */
+  sessionEnded?: boolean;
   constructor(message: string, code?: string, status?: number, details?: unknown) {
     super(message);
     this.name = 'ApiError';
@@ -487,11 +515,14 @@ export const toApiError = (error: unknown): ApiError =>
   // and "could not be loaded".
   error instanceof ApiError
     ? error
-    : new ApiError(
-        extractErrorMessage(error),
-        extractErrorCode(error),
-        axios.isAxiosError(error) ? error.response?.status : undefined,
-        extractErrorDetails(error),
+    : Object.assign(
+        new ApiError(
+          extractErrorMessage(error),
+          extractErrorCode(error),
+          axios.isAxiosError(error) ? error.response?.status : undefined,
+          extractErrorDetails(error),
+        ),
+        (error as { sessionEnded?: boolean } | null)?.sessionEnded ? { sessionEnded: true } : {},
       );
 
 // ─── Response unwrapping ────────────────────────────
