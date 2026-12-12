@@ -4,6 +4,8 @@
 // The shapes /super-admin/* returns, carried over from the app's
 // models/superAdminModel.ts so both consoles read the API identically.
 
+import type { EinvCountry } from './einvoicing';
+
 export interface PlatformStats {
   companies: {
     total: number;
@@ -144,6 +146,10 @@ export interface CompanyDetail {
   isDemo?: boolean;
   suspendedAt?: string | null;
   suspensionReason?: string | null;
+  // E-invoicing (absent from an older server).
+  country?: EinvCountry | null;
+  einvoicingEnabled?: boolean;
+  homeCurrency?: string | null;
 }
 
 /** What PATCH /super-admin/companies/:id/status actually returns. */
@@ -164,6 +170,9 @@ export interface FeatureOverrideInput {
   allFeaturesUnlocked?: boolean;
   companyType?: CompanyType;
   inventoryEnabled?: boolean;
+  /** Needs the country, now or before. Not affected by the kill switch. */
+  eInvoicingEnabled?: boolean;
+  einvCountry?: EinvCountry;
 }
 
 export interface FeatureOverrideResult {

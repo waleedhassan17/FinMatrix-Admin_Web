@@ -24,6 +24,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import { CompanyActions } from '@/features/companies/CompanyActions';
 import { useCompanyDecision } from '@/features/companies/useCompanyDecision';
+import { EinvoicingPanel } from '@/features/einvoicing/EinvoicingPanel';
 import { CompanyLaunchPanel } from '@/features/launch/CompanyLaunchPanel';
 import {
   companyStatusLabel,
@@ -275,6 +276,8 @@ export function CompanyDetailPage() {
           )}
         </Card>
       )}
+
+      <EinvoicingPanel company={company} />
 
       <CompanyLaunchPanel company={company} />
 
