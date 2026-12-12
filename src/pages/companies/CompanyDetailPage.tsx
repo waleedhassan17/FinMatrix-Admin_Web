@@ -24,8 +24,10 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import { CompanyActions } from '@/features/companies/CompanyActions';
 import { useCompanyDecision } from '@/features/companies/useCompanyDecision';
+import { CompanyActiveTimePanel } from '@/features/activeTime/CompanyActiveTimePanel';
 import { CompanyLaunchPanel } from '@/features/launch/CompanyLaunchPanel';
 import {
+  companyStage,
   companyStatusLabel,
   normalizeCompanyStatus,
   type CompanyDetail,
@@ -274,6 +276,11 @@ export function CompanyDetailPage() {
             </ul>
           )}
         </Card>
+      )}
+
+      {/* Nothing to measure until it is approved: nobody can get in. */}
+      {companyStage(company.status) !== 'pending' && (
+        <CompanyActiveTimePanel companyId={company.id} />
       )}
 
       <CompanyLaunchPanel company={company} />

@@ -25,6 +25,7 @@ export const DashboardPage = lazyWithReload(
 export const CompaniesPage = lazyWithReload(
   () => import('@/pages/companies/CompaniesPage'),
 );
+export const ActivityPage = lazyWithReload(() => import('@/pages/activity/ActivityPage'));
 export const CompanyDetailPage = lazyWithReload(
   () => import('@/pages/companies/CompanyDetailPage'),
 );
