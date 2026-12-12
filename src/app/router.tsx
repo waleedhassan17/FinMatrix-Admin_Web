@@ -22,6 +22,7 @@ import { useConnection, useOnReconnect } from '@/hooks/useConnection';
 import { isChunkLoadError, isConnectivityError, OFFLINE_CODE } from '@/networks/network/networkErrors';
 
 import {
+  ActivityPage,
   AnalyticsPage,
   CompaniesPage,
   ResetPasswordPage,
@@ -153,6 +154,7 @@ export const router = createBrowserRouter([
           { path: 'dashboard', element: <DashboardPage /> },
           { path: 'companies', element: <CompaniesPage /> },
           { path: 'companies/:id', element: <CompanyDetailPage /> },
+          { path: 'activity', element: <ActivityPage /> },
           { path: 'trials', element: <TrialsPage /> },
           { path: 'demo-requests', element: <DemoRequestsPage /> },
           { path: 'migrations', element: <MigrationsPage /> },
