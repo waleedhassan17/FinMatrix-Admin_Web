@@ -19,7 +19,7 @@ Specifications: `FinMatrix-Backend/docs/einv/01–06`. Audit, data model and dec
 - [ ] 200 parallel issues on one EGS unit produce a gap-free, correctly chained sequence
 - [ ] RLS, immutability and audit-chain tests pass; secrets never appear in logs (redaction test)
 - [ ] Load test at 10× expected peak against mocks; restore drill documented
-- [ ] Web, mobile and admin screens match the design canvas flows; accessibility checks pass; Arabic RTL and Urdu labels reviewed
+- [ ] Web, mobile and admin screens match the design canvas flows; accessibility checks pass; Arabic RTL labels reviewed (KSA only: the owner dropped Urdu on 14 Dec 2026, see D-LANG)
 - [ ] Feature is off by default and can be enabled per company; existing invoicing for companies without it is unchanged
 - [ ] Runbooks written: ZATCA down, certificate expiry, chain gap, FBR down, `UNCERTAIN` invoices
 - [ ] `docs/einv/CHANGELOG.md` and updated API docs (OpenAPI) committed
