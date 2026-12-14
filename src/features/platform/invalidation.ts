@@ -15,6 +15,8 @@
 //   ['submissions','list',{status,kind}]  review queue
 //   ['subscriptions','list',{page}]       manual assignments
 //   ['revenue','summary']                 analytics + the sidebar badge
+//   ['activeTime','overview',{…}]         minutes of use, all companies
+//   ['activeTime','company',id,days]      one company's, by person
 //   ['plans','list']                      static catalogue, never invalidated
 
 import { useQueryClient } from '@tanstack/react-query';

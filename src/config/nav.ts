@@ -13,6 +13,7 @@
 
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import {
+  Activity,
   Archive,
   BarChart2,
   Briefcase,
@@ -48,6 +49,8 @@ const ALL_NAV_ITEMS: NavItem[] = [
     icon: Briefcase,
     ...(BILLING_DISABLED_BUILD ? { badge: 'pendingCompanies' as const } : {}),
   },
+  // Minutes of use per day: who is really using FinMatrix.
+  { title: 'Activity', path: '/activity', icon: Activity },
   // Launch: held trials + approval + activation requests wait here.
   { title: 'Trials & approvals', path: '/trials', icon: Gift, badge: 'trialQueue' },
   { title: 'Demo requests', path: '/demo-requests', icon: CalendarClock, badge: 'newDemos' },

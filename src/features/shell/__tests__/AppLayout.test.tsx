@@ -121,6 +121,7 @@ describe('AppLayout mobile drawer', () => {
     expect(NAV_ITEMS.map((i) => i.title)).toEqual([
       'Dashboard',
       'Companies',
+      'Activity',
       'Trials & approvals',
       'Demo requests',
       'Migrations',
