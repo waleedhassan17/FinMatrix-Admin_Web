@@ -1,8 +1,8 @@
 # Draft PR: FinMatrix-Admin_Web: e-invoicing toggle, tenant health and support retry
 
-**Status:** draft, local branch `feature/einvoicing-pk-ksa`, not pushed (owner pushes and opens the PR).
+**Status:** draft. Branch `feature/einvoicing-pk-ksa` is on GitHub (pushed 15 Dec 2026); no pull request is open yet.
 
-## Linked branches (local, not pushed)
+## Linked branches
 
 All five repos use the branch `feature/einvoicing-pk-ksa`:
 FinMatrix-Backend · FinMatrix-Website (FinMatrix-Web) · FinMatrix (RN app) · FinMatrix-Admin_Web · FinMatrix-Admin-App
