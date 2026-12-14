@@ -36,3 +36,17 @@ See `FinMatrix-Backend/docs/einv/decisions.md`. Rows marked **Confirm** need the
 ### Phase 1 — audit and data-model plan (12 Dec 2026)
 
 - `docs/einv/repo-audit.md` written for this repo.
+
+### Phase 7 — support's view of a company's e-invoicing (13–14 Dec 2026)
+
+On the company detail page (`EinvoicingPanel`, `EinvoicingDialog`):
+- the e-invoicing switch with its country (Pakistan or Saudi Arabia). It is off by default, and the "all features unlocked" kill switch never turns it on (D-ENG-02);
+- once it is on, what support needs to answer "why is my invoice stuck":
+  - what is waiting, and since when;
+  - what FBR or ZATCA refused;
+  - the FBR connection state or the device certificates;
+  - a retry, sent with an Idempotency-Key.
+- No keys, tokens, OTPs or secrets are shown or asked for (brief: admin apps have no access to them).
+- Text in English; the owner dropped Urdu on 14 Dec 2026 (D-LANG).
+
+**How it was checked:** Vitest: 28 files, 238 tests pass (3 skipped), including `EinvoicingPanel.test.tsx` and `models/__tests__/einvoicing.test.ts`.
