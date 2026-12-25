@@ -15,7 +15,7 @@ import { LogoMark } from '@/components/brand/LogoMark';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import { NAV_ITEMS } from '@/config/nav';
 import { cn } from '@/lib/cn';
-import { getPlatformStats } from '@/networks/superAdmin/platformNetwork';
+import { getApplicationCounts } from '@/networks/superAdmin/applicationsNetwork';
 import { getTrialCounts, listDemoRequests } from '@/networks/superAdmin/launchAdminNetwork';
 import { getPlatformRevenue } from '@/networks/superAdmin/submissionNetwork';
 import { SIDEBAR_GRADIENT } from '@/theme/tokens';
@@ -64,24 +64,24 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
     enabled: !BILLING_DISABLED_BUILD,
   });
 
-  // BILLING-DISABLED BUILD: the queue is companies awaiting approval. Same key
-  // as the dashboard's stats, so the two never disagree, and a decision moves
-  // the badge because afterCompanyDecision invalidates ['platform'].
-  const { data: pendingCompanies } = useQuery({
-    queryKey: ['platform', 'stats'],
-    queryFn: getPlatformStats,
+  // New applications for full access, testers left out: the companies
+  // awaiting approval and the activation requests, counted once, where they
+  // are decided. Same key as the Applications page, so a decision or a label
+  // change moves the badge.
+  const { data: applications } = useQuery({
+    queryKey: ['applications', 'counts'],
+    queryFn: getApplicationCounts,
     refetchInterval: pollWhileOnline(60_000),
-    select: (stats) => stats.companies.pending,
-    enabled: BILLING_DISABLED_BUILD,
+    select: (c) => c.submitted,
   });
 
-  // Launch queues: held trials + approval and activation requests, and new
-  // demo bookings. Same keys as the pages, so a decision moves the badge.
+  // Trials held for a person. Trials in their review window start by
+  // themselves, so they are not waiting on anyone and are not counted.
   const { data: trialQueue } = useQuery({
     queryKey: ['trials', 'counts'],
     queryFn: getTrialCounts,
     refetchInterval: pollWhileOnline(60_000),
-    select: (c) => c.heldTrials + c.approvalRequests + c.activationRequests,
+    select: (c) => c.heldTrials,
   });
   const { data: newDemos } = useQuery({
     queryKey: ['demos', 'list', { status: 'new', q: '', page: 1 }],
@@ -146,8 +146,8 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
               const count =
                 item.badge === 'submissions'
                   ? (waiting ?? 0)
-                  : item.badge === 'pendingCompanies'
-                    ? (pendingCompanies ?? 0)
+                  : item.badge === 'applications'
+                    ? (applications ?? 0)
                     : item.badge === 'trialQueue'
                       ? (trialQueue ?? 0)
                       : item.badge === 'newDemos'

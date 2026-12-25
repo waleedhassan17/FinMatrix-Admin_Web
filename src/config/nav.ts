@@ -15,10 +15,12 @@ import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import {
   Activity,
   Archive,
+  BadgeCheck,
   BarChart2,
   Briefcase,
   CalendarClock,
   CheckSquare,
+  ClipboardList,
   CreditCard,
   DatabaseZap,
   Gift,
@@ -33,7 +35,7 @@ export interface NavItem {
   path: string;
   icon: LucideIcon;
   /** Marks the queue whose waiting count is shown as a badge. */
-  badge?: 'submissions' | 'pendingCompanies' | 'trialQueue' | 'newDemos';
+  badge?: 'submissions' | 'trialQueue' | 'applications' | 'newDemos';
 }
 
 /** The pages that exist only to sell plans. See BILLING_DISABLED_BUILD. */
@@ -41,18 +43,19 @@ export const BILLING_ONLY_PATHS = ['/payments', '/analytics', '/plans'] as const
 
 const ALL_NAV_ITEMS: NavItem[] = [
   { title: 'Dashboard', path: '/dashboard', icon: LayoutGrid },
-  // With nothing to pay, the queue that needs an administrator is the
-  // companies awaiting approval, so that is where the waiting count goes.
-  {
-    title: 'Companies',
-    path: '/companies',
-    icon: Briefcase,
-    ...(BILLING_DISABLED_BUILD ? { badge: 'pendingCompanies' as const } : {}),
-  },
+  // Every company, testers included. Companies awaiting approval are counted
+  // on Applications, where they are decided, not here as well.
+  { title: 'Companies', path: '/companies', icon: Briefcase },
+  // The companies marked as really using FinMatrix, apart from the testers.
+  { title: 'Real businesses', path: '/businesses', icon: BadgeCheck },
   // Minutes of use per day: who is really using FinMatrix.
   { title: 'Activity', path: '/activity', icon: Activity },
-  // Launch: held trials + approval + activation requests wait here.
-  { title: 'Trials & approvals', path: '/trials', icon: Gift, badge: 'trialQueue' },
+  // Requests for full access, at sign-up or from a trial or plan. The badge
+  // leaves testers out.
+  { title: 'Applications', path: '/applications', icon: ClipboardList, badge: 'applications' },
+  // Trials start by themselves after a short review window; the badge counts
+  // only the ones held for a person.
+  { title: 'Trials', path: '/trials', icon: Gift, badge: 'trialQueue' },
   { title: 'Demo requests', path: '/demo-requests', icon: CalendarClock, badge: 'newDemos' },
   { title: 'Migrations', path: '/migrations', icon: DatabaseZap },
   { title: 'Users', path: '/users', icon: Users },

@@ -3,9 +3,10 @@
 // ═══════════════════════════════════════════════════════
 // Answers "what do I need to do?" first, then "where do things stand?".
 //
-//   1. Awaiting approval — the queue itself, with Approve and Reject on each
-//      row, so a routine approval never needs a second page.
-//   2. One strip of counts, each a link to that slice of the Companies list.
+//   1. New applications — businesses asking for full access, testers left
+//      out, each opening the page with everything needed to decide it.
+//   2. One strip of counts, each a link to that slice of the Companies list,
+//      and one for trials, applications, real businesses, demos, migrations.
 //   3. Who signed up most recently, with the owner to contact.
 //
 // While billing is off there are no payments to verify and no subscriptions to
@@ -23,21 +24,21 @@ import { DataTable } from '@/components/ui/DataTable';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
-import { CompanyActions } from '@/features/companies/CompanyActions';
-import { useCompanyDecision } from '@/features/companies/useCompanyDecision';
+import { CompanyLabelBadge } from '@/features/companies/CompanyLabelBadge';
 import { cn } from '@/lib/cn';
 import {
   companyStatusLabel,
-  isUnsubmitted,
   normalizeCompanyStatus,
   type PlatformStats,
 } from '@/models/platform';
+import { planAsked } from '@/models/launchAdmin';
+import { getApplicationCounts, listApplications } from '@/networks/superAdmin/applicationsNetwork';
 import { getCompanies, getPlatformStats } from '@/networks/superAdmin/platformNetwork';
 import { getPlatformRevenue } from '@/networks/superAdmin/submissionNetwork';
 import { getMigrationCounts, getTrialCounts, listDemoRequests } from '@/networks/superAdmin/launchAdminNetwork';
 import { formatDate } from '@/utils/date';
 
-/** How many waiting companies the dashboard lists before "View all". */
+/** How many waiting applications the dashboard lists before "View all". */
 const QUEUE_PREVIEW = 5;
 
 type Registration = PlatformStats['recentRegistrations'][number];
@@ -48,18 +49,23 @@ const count = (n: number | undefined, loaded: boolean): string =>
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const { request, dialogs } = useCompanyDecision();
 
   const stats = useQuery({
     queryKey: ['platform', 'stats'],
     queryFn: getPlatformStats,
   });
 
-  // The queue, oldest decisions first would be fairer — but the server sorts
-  // newest first and the total tells the reviewer how deep it goes.
+  // The queue: new applications, testers left out, newest first; the total
+  // tells the reviewer how deep it goes.
   const queue = useQuery({
-    queryKey: ['companies', 'list', { filter: 'pending', trial: 'all', q: '', page: 1, preview: true }],
-    queryFn: () => getCompanies({ page: 1, limit: QUEUE_PREVIEW, status: 'pending' }),
+    queryKey: ['applications', 'list', { status: 'submitted', label: 'customers', q: '', page: 1, preview: true }],
+    queryFn: () => listApplications({ status: 'submitted', label: 'customers', page: 1, limit: QUEUE_PREVIEW }),
+  });
+  const applications = useQuery({ queryKey: ['applications', 'counts'], queryFn: getApplicationCounts });
+  // Only the total is read.
+  const real = useQuery({
+    queryKey: ['companies', 'list', { label: 'real', count: true }],
+    queryFn: () => getCompanies({ page: 1, limit: 1, label: 'real' }),
   });
 
   // Only when payments are real: the revenue summary carries the count.
@@ -78,14 +84,14 @@ export function DashboardPage() {
   });
 
   const companies = stats.data?.companies;
-  const waiting = queue.data?.data ?? [];
-  const waitingTotal = queue.data?.total ?? companies?.pending ?? 0;
+  const waiting = queue.data?.items ?? [];
+  const waitingTotal = queue.data?.pagination.total ?? 0;
 
   return (
     <div className="flex flex-col gap-lg">
       <PageHeader
         title="Dashboard"
-        description="Approve new companies, and see who is active on FinMatrix."
+        description="Decide applications for full access, and see who is really using FinMatrix."
       />
 
       {stats.isError && (
@@ -100,23 +106,23 @@ export function DashboardPage() {
       <Card className="overflow-hidden">
         <div className="flex items-center justify-between gap-md border-b border-border-light px-lg py-md">
           <div className="min-w-0">
-            <h2 className="text-h4 text-text-primary">Awaiting approval</h2>
+            <h2 className="text-h4 text-text-primary">New applications</h2>
             <p className="text-body-sm text-text-secondary">
               {queue.isLoading
                 ? 'Loading…'
                 : !queue.data && queue.isError
                   ? 'The queue could not be checked.'
                   : waitingTotal > 0
-                  ? `${waitingTotal} ${waitingTotal === 1 ? 'company is' : 'companies are'} waiting for a decision.`
-                  : 'Nothing is waiting for a decision.'}
+                    ? `${waitingTotal} ${waitingTotal === 1 ? 'business is' : 'businesses are'} waiting for a decision. Testers are left out.`
+                    : 'Nothing is waiting for a decision.'}
             </p>
           </div>
-          {waitingTotal > QUEUE_PREVIEW && (
+          {waitingTotal > 0 && (
             <Link
-              to="/companies?filter=pending"
+              to="/applications"
               className="inline-flex shrink-0 items-center gap-xxs text-label-md text-primary hover:underline"
             >
-              View all {waitingTotal}
+              {waitingTotal > QUEUE_PREVIEW ? `View all ${waitingTotal}` : 'Applications'}
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
           )}
@@ -133,7 +139,7 @@ export function DashboardPage() {
           <div className="p-lg">
             <ErrorBanner
               error={queue.error}
-              fallback="Could not load the approval queue."
+              fallback="Could not load the applications."
               onRetry={queue.refetch}
             />
           </div>
@@ -141,37 +147,32 @@ export function DashboardPage() {
           <div className="flex items-center gap-sm px-lg py-xl">
             <CheckCircle2 className="size-5 shrink-0 text-success" aria-hidden="true" />
             <p className="text-body-md text-text-secondary">
-              All caught up. New registrations appear here the moment they are submitted.
+              All caught up. Applications from businesses appear here the moment they are sent.
             </p>
           </div>
         ) : (
           <ul className="divide-y divide-border-light">
-            {waiting.map((c) => (
-              <li
-                key={c.id}
-                className="flex flex-col gap-sm px-lg py-md sm:flex-row sm:items-center sm:gap-lg"
-              >
+            {waiting.map((a) => (
+              <li key={a.id}>
                 <button
                   type="button"
-                  onClick={() => navigate(`/companies/${c.id}`)}
-                  className="min-w-0 flex-1 text-left"
+                  onClick={() => navigate(`/applications/${a.id}`)}
+                  className="flex w-full min-w-0 flex-col gap-xxs px-lg py-md text-left hover:bg-surface-2 sm:flex-row sm:items-center sm:gap-lg"
                 >
-                  <span className="flex flex-wrap items-center gap-xs">
-                    <span className="truncate text-label-lg text-text-primary hover:text-primary hover:underline">
-                      {c.name}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-xs">
+                      <span className="truncate text-label-lg text-text-primary">{a.companyName}</span>
+                      <CompanyLabelBadge row={a} />
                     </span>
-                    {isUnsubmitted(c.status) && (
-                      <StatusBadge status="draft" label="Not submitted" />
-                    )}
+                    <span className="block truncate text-body-sm text-text-secondary">
+                      {[a.stageLabel, planAsked(a.requestedPlan, a.requestedPlanLabel), a.sizeSummary].filter(Boolean).join(' · ')}
+                    </span>
+                    <span className="block truncate text-caption text-text-tertiary">
+                      {[a.contactName ?? a.ownerName, a.contactPhone ?? a.ownerEmail].filter(Boolean).join(' · ') || '—'}
+                    </span>
                   </span>
-                  <span className="block truncate text-body-sm text-text-secondary">
-                    {[c.ownerName, c.ownerEmail ?? c.email].filter(Boolean).join(' · ') || '—'}
-                  </span>
-                  <span className="block text-caption text-text-tertiary">
-                    Registered {formatDate(c.createdAt)}
-                  </span>
+                  <span className="shrink-0 text-caption text-text-tertiary">Received {formatDate(a.createdAt)}</span>
                 </button>
-                <CompanyActions company={c} onRequest={request} />
               </li>
             ))}
           </ul>
@@ -240,13 +241,26 @@ export function DashboardPage() {
 
       {/* 2b ── Trials, demos and migrations ────────────────────────────── */}
       <Card className="overflow-hidden" data-testid="launch-tiles">
-        <div className="grid grid-cols-2 gap-px bg-border-light sm:grid-cols-3 xl:grid-cols-6">
-          <CountCell to="/trials?view=active" label="Active trials" value={count(trials.data?.activeTrials, !!trials.data)} loading={trials.isLoading} />
+        {/* Eight cells fill 2 or 4 columns exactly. */}
+        <div className="grid grid-cols-2 gap-px bg-border-light lg:grid-cols-4">
           <CountCell
-            to="/trials?view=active"
-            label="Trials ending in 7 days"
-            value={count(trials.data?.trialsEndingIn7Days, !!trials.data)}
-            tone={trials.data?.trialsEndingIn7Days ? 'warning' : 'default'}
+            to="/applications"
+            label="New applications"
+            value={count(applications.data?.submitted, !!applications.data)}
+            tone={applications.data?.submitted ? 'warning' : 'default'}
+            loading={applications.isLoading}
+          />
+          <CountCell
+            to="/businesses"
+            label="Real businesses"
+            value={count(real.data?.total, !!real.data)}
+            tone="success"
+            loading={real.isLoading}
+          />
+          <CountCell
+            to="/trials?view=starting"
+            label="Trials starting soon"
+            value={count(trials.data?.startingTrials, !!trials.data)}
             loading={trials.isLoading}
           />
           <CountCell
@@ -256,11 +270,12 @@ export function DashboardPage() {
             tone={trials.data?.heldTrials ? 'warning' : 'default'}
             loading={trials.isLoading}
           />
+          <CountCell to="/trials?view=active" label="Active trials" value={count(trials.data?.activeTrials, !!trials.data)} loading={trials.isLoading} />
           <CountCell
-            to="/trials?view=activations"
-            label="Activation requests"
-            value={count(trials.data?.activationRequests, !!trials.data)}
-            tone={trials.data?.activationRequests ? 'warning' : 'default'}
+            to="/trials?view=active"
+            label="Trials ending in 7 days"
+            value={count(trials.data?.trialsEndingIn7Days, !!trials.data)}
+            tone={trials.data?.trialsEndingIn7Days ? 'warning' : 'default'}
             loading={trials.isLoading}
           />
           <CountCell
@@ -345,7 +360,6 @@ export function DashboardPage() {
         />
       </section>
 
-      {dialogs}
     </div>
   );
 }
