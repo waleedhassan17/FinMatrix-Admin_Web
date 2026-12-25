@@ -18,6 +18,8 @@
 //   ['activeTime','overview',{…}]         minutes of use, all companies
 //   ['activeTime','company',id,days]      one company's, by person
 //   ['plans','list']                      static catalogue, never invalidated
+//   ['applications',…]                    applications list, counts, detail
+//   ['trials',…]                          trial queues and their counts
 
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -32,7 +34,22 @@ export function useSettle() {
     afterCompanyDecision(id?: string) {
       queryClient.invalidateQueries({ queryKey: ['companies'] });
       queryClient.invalidateQueries({ queryKey: ['platform'] });
+      // Approving or rejecting a company decides its application too, and an
+      // approval as a trial (or a grant) moves the trial queues.
+      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['trials'] });
       if (id) queryClient.invalidateQueries({ queryKey: ['companies', 'detail', id] });
+    },
+
+    /**
+     * Real business / tester / not reviewed. The label shows on company rows,
+     * application rows and trial rows, and decides what the counts leave out.
+     */
+    afterLabelChange() {
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['trials'] });
     },
 
     /**
@@ -58,6 +75,9 @@ export function useSettle() {
       queryClient.invalidateQueries({ queryKey: ['revenue'] });
       queryClient.invalidateQueries({ queryKey: ['platform'] });
       queryClient.invalidateQueries({ queryKey: ['companies'] });
+      // An activation request is an application; a trial request is a queue row.
+      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['trials'] });
     },
 
     /**

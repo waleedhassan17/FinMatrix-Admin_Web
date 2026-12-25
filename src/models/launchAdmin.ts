@@ -102,9 +102,35 @@ export const schedulingFor = (s: DemoStatus): 'schedule' | 'reschedule' | null =
 export const confirmationMatches = (typed: string, expected: string): boolean =>
   typed.trim() === expected.trim() && expected.trim().length > 0;
 
-/** Bulk delete is only for companies flagged demo/test (the server refuses otherwise). */
-export const bulkDeleteAllowed = (rows: Array<{ isDemo?: boolean }>): boolean =>
-  rows.length > 0 && rows.every((r) => r.isDemo === true);
+/**
+ * Bulk delete is only for testers (is_demo on the server, which refuses
+ * anything else). Real businesses and unreviewed accounts never qualify.
+ */
+export const bulkDeleteAllowed = (rows: Array<{ isDemo?: boolean; accountLabel?: string | null }>): boolean =>
+  rows.length > 0 && rows.every((r) => (r.accountLabel ? r.accountLabel === 'tester' : r.isDemo === true));
 
 /** WhatsApp link for a Pakistani number in any spelling. */
 export const waLink = (phone: string): string => `https://wa.me/${phone.replace(/\D/g, '')}`;
+
+/** When a trial in its review window starts: "in 12 min", "in under a minute", "any moment now". */
+export function startsIn(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '';
+  const minutes = Math.ceil((new Date(iso).getTime() - now) / 60_000);
+  if (minutes <= 0) return 'any moment now';
+  if (minutes === 1) return 'in under a minute';
+  return `in ${minutes} min`;
+}
+
+/**
+ * The plan an application asked for, as the team reads it. The customer's
+ * own wording for "unsure" ("Not sure — FinMatrix will contact me") reads
+ * oddly in a console column.
+ */
+export function planAsked(plan: string | null | undefined, label: string | null | undefined): string | null {
+  if (plan === 'unsure' || (!plan && label?.startsWith('Not sure'))) return 'Not sure yet';
+  return label ?? plan ?? null;
+}
+
+/** Server reasons are written to sit mid-sentence in emails; on their own they start with a capital. */
+export const asSentence = (s: string | null | undefined): string | null =>
+  s ? s.charAt(0).toUpperCase() + s.slice(1) : null;

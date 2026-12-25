@@ -65,6 +65,10 @@ export interface CompanyListItem {
   isDemo?: boolean;
   suspendedAt?: string | null;
   suspensionReason?: string | null;
+  /** Real business, tester or not reviewed (derived on the server). */
+  accountLabel?: 'real' | 'tester' | 'unreviewed';
+  accountLabelText?: string;
+  customerVerifiedAt?: string | null;
 }
 
 /** The person who registered the company (its `createdBy`). */
@@ -144,6 +148,9 @@ export interface CompanyDetail {
   isDemo?: boolean;
   suspendedAt?: string | null;
   suspensionReason?: string | null;
+  accountLabel?: 'real' | 'tester' | 'unreviewed';
+  accountLabelText?: string;
+  customerVerifiedAt?: string | null;
 }
 
 /** What PATCH /super-admin/companies/:id/status actually returns. */

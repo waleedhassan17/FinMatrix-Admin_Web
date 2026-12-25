@@ -112,6 +112,8 @@ export interface CompanyQueryParams {
   search?: string;
   /** Demo/test companies only (true) or real ones only (false). */
   isDemo?: boolean;
+  /** Real business, tester or not reviewed. Omit for all. */
+  label?: 'real' | 'tester' | 'unreviewed';
 }
 
 export const getCompanies = async (
