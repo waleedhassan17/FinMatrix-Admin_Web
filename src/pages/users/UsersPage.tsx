@@ -1,17 +1,19 @@
 // ═══════════════════════════════════════════════════════
-// FinMatrix Admin — Users (suspend, reinstate, delete)
+// FinMatrix Admin — Users (suspend, reactivate, delete)
 // ═══════════════════════════════════════════════════════
 // Every user across every company. Suspending ends all their sessions at
 // once and refuses every way back in (sign-in, refresh, password reset);
-// reinstating lets them sign in again. Deleting needs their email typed
-// exactly and refuses the only owner of a company (delete the company).
+// reactivating lets them sign in again. Deleting needs their email typed
+// exactly and refuses the only owner of a company (delete the company). A
+// real person is locked at once and deleted after 30 days, restorable until
+// then; someone who only belongs to tester companies is deleted at once.
 
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
-import { PageHeader } from '@/components/layout/PageHeader';
+import { MoreActionsMenu, PageHeader } from '@/components/layout/PageHeader';
 import { ErrorBanner } from '@/components/layout/PageState';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -20,13 +22,18 @@ import { Textarea } from '@/components/ui/Field';
 import { Input } from '@/components/ui/Input';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { DeletionBadge, type DeletionTarget } from '@/features/accounts/deletion';
+import { useDeletionActions } from '@/features/accounts/useDeletionActions';
+import { useSettle } from '@/features/platform/invalidation';
 import { confirmationMatches } from '@/models/launchAdmin';
+import { deletionHoldsAccount, deletionRestorable } from '@/models/platform';
 import {
   deleteUser,
   reinstateUser,
   searchUsers,
   suspendUser,
   type AdminUser,
+  type UserDeletionResult,
 } from '@/networks/superAdmin/launchAdminNetwork';
 import { formatDate } from '@/utils/date';
 
@@ -34,9 +41,14 @@ const PAGE_SIZE = 25;
 type Row = { row: { original: AdminUser } };
 type Pending = { user: AdminUser; action: 'suspend' | 'reinstate' | 'delete' };
 
+/** Belongs only to tester companies: deleted at once, not after 30 days. */
+const testerOnly = (u: AdminUser) => (u.memberships ?? []).length > 0 && (u.memberships ?? []).every((m) => m.isDemo);
+const nameOf = (u: AdminUser) => u.email ?? u.username ?? u.displayName;
+
 export function UsersPage() {
   const [params, setParams] = useSearchParams();
-  const queryClient = useQueryClient();
+  const { afterAccountChange } = useSettle();
+  const deletion = useDeletionActions();
   const q = params.get('q') ?? '';
   const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
   const [text, setText] = useState(q);
@@ -71,11 +83,18 @@ export function UsersPage() {
       if (action === 'reinstate') return reinstateUser(user.id);
       return deleteUser(user.id, { confirmEmail: typed.trim(), reason: reason.trim(), allowNewTrial });
     },
-    onSuccess: (_r, { user, action }) => {
-      toast.success(action === 'suspend' ? 'User suspended' : action === 'reinstate' ? 'User reinstated' : 'User deleted', {
-        description: user.email ?? user.username ?? user.displayName,
-      });
-      void queryClient.invalidateQueries({ queryKey: ['users'] });
+    onSuccess: (r, { user, action }) => {
+      const result = action === 'delete' ? (r as UserDeletionResult | undefined) : undefined;
+      if (result?.scheduled) {
+        toast.success('Deletion scheduled', {
+          description: `${nameOf(user)} is locked now and will be deleted on ${formatDate(result.deletion?.purgeAfter)}.`,
+        });
+      } else {
+        toast.success(action === 'suspend' ? 'User suspended' : action === 'reinstate' ? 'User reactivated' : 'User deleted', {
+          description: nameOf(user),
+        });
+      }
+      afterAccountChange();
       close();
     },
     onError: (e: Error) => toast.error('Could not update the user', { description: e.message }),
@@ -110,8 +129,10 @@ export function UsersPage() {
       header: 'State',
       id: 'state',
       cell: ({ row }: Row) =>
-        row.original.suspendedAt ? (
-          <StatusBadge status="inactive" label="Suspended" />
+        deletionHoldsAccount(row.original.deletion) ? (
+          <DeletionBadge deletion={row.original.deletion} />
+        ) : row.original.suspendedAt ? (
+          <StatusBadge status="suspended" label="Suspended" />
         ) : row.original.isActive ? (
           <StatusBadge status="active" label="Active" />
         ) : (
@@ -122,26 +143,56 @@ export function UsersPage() {
     {
       header: '',
       id: 'actions',
-      cell: ({ row }: Row) => (
-        <div className="flex gap-xs">
-          {row.original.suspendedAt ? (
-            <Button size="sm" variant="secondary" onClick={() => setPending({ user: row.original, action: 'reinstate' })}>
-              Reinstate
-            </Button>
-          ) : (
-            row.original.role !== 'super_admin' && (
-              <Button size="sm" variant="secondary" onClick={() => setPending({ user: row.original, action: 'suspend' })}>
+      cell: ({ row }: Row) => {
+        const u = row.original;
+        const d = u.deletion;
+        if (d && deletionHoldsAccount(d)) {
+          // Locked by its deletion: Restore, or run it now. A running one has nothing to do.
+          if (!deletionRestorable(d)) return null;
+          const target: DeletionTarget = {
+            kind: 'user',
+            deletionId: d.id,
+            name: u.displayName,
+            status: d.status,
+            purgeAfter: d.purgeAfter,
+          };
+          return (
+            <div className="flex items-center gap-xs">
+              <Button size="sm" variant="secondary" onClick={() => deletion.request(target, 'restore')}>
+                Restore
+              </Button>
+              <MoreActionsMenu
+                label={`More actions for ${u.displayName}`}
+                actions={[
+                  {
+                    label: d.status === 'failed' ? 'Try again' : 'Delete now',
+                    destructive: true,
+                    onSelect: () => deletion.request(target, 'runNow'),
+                  },
+                ]}
+              />
+            </div>
+          );
+        }
+        if (u.role === 'super_admin') return null;
+        return (
+          <div className="flex items-center gap-xs">
+            {u.suspendedAt ? (
+              <Button size="sm" variant="secondary" onClick={() => setPending({ user: u, action: 'reinstate' })}>
+                Reactivate
+              </Button>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={() => setPending({ user: u, action: 'suspend' })}>
                 Suspend
               </Button>
-            )
-          )}
-          {row.original.role !== 'super_admin' && (
-            <Button size="sm" variant="text" onClick={() => setPending({ user: row.original, action: 'delete' })}>
-              Delete
-            </Button>
-          )}
-        </div>
-      ),
+            )}
+            <MoreActionsMenu
+              label={`More actions for ${u.displayName}`}
+              actions={[{ label: 'Delete…', destructive: true, onSelect: () => setPending({ user: u, action: 'delete' }) }]}
+            />
+          </div>
+        );
+      },
     },
   ];
 
@@ -170,7 +221,7 @@ export function UsersPage() {
         open={pending?.action === 'suspend'}
         onOpenChange={(o) => !o && close()}
         title={`Suspend ${pending?.user.displayName ?? ''}?`}
-        description="Every session ends now. They cannot sign in, refresh or reset their password until reinstated. Nothing is deleted."
+        description="They are signed out everywhere at once and cannot sign in, refresh or reset their password until you reactivate them. Nothing is deleted. We email them the reason."
         confirmLabel="Suspend"
         destructive
         busy={act.isPending}
@@ -183,9 +234,9 @@ export function UsersPage() {
       <ConfirmDialog
         open={pending?.action === 'reinstate'}
         onOpenChange={(o) => !o && close()}
-        title={`Reinstate ${pending?.user.displayName ?? ''}?`}
-        description="They can sign in again straight away."
-        confirmLabel="Reinstate"
+        title={`Reactivate ${pending?.user.displayName ?? ''}?`}
+        description="They can sign in again straight away. We email them."
+        confirmLabel="Reactivate"
         busy={act.isPending}
         onConfirm={() => pending && act.mutate(pending)}
       />
@@ -194,8 +245,12 @@ export function UsersPage() {
         open={pending?.action === 'delete'}
         onOpenChange={(o) => !o && close()}
         title={`Delete ${pending?.user.displayName ?? ''}?`}
-        description="Permanent. The login goes; their email and phone become free. The only owner of a company cannot be deleted — delete the company instead."
-        confirmLabel="Delete permanently"
+        description={
+          pending && testerOnly(pending.user)
+            ? 'They only belong to tester companies, so they are deleted now. The login goes and their email and phone become free. This cannot be undone.'
+            : 'They are signed out and locked now, and deleted after 30 days; you can restore them until then. Their email can sign up again after that. The only owner of a company cannot be deleted: delete the company instead.'
+        }
+        confirmLabel={pending && testerOnly(pending.user) ? 'Delete permanently' : 'Schedule deletion'}
         destructive
         busy={act.isPending}
         confirmDisabled={!confirmationMatches(typed, who) || reason.trim().length < 3}
@@ -210,6 +265,8 @@ export function UsersPage() {
           <Input label={`Type ${who} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
         </div>
       </ConfirmDialog>
+
+      {deletion.dialogs}
     </div>
   );
 }
