@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-// The launch pages: held-trial decisions, plan-terms validation, the demo
-// drawer's moves, and the delete dialog's typed confirmation.
+// The launch pages: trials starting in their review window (Start now, Hold),
+// held-trial decisions, the demo drawer's moves, the company's label and
+// applications, and the delete dialog's typed confirmation.
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const net = vi.hoisted(() => ({
@@ -33,9 +34,14 @@ const net = vi.hoisted(() => ({
   extendTrial: vi.fn(),
   endTrial: vi.fn(),
   grantTrial: vi.fn(),
-  setCompanyDemo: vi.fn(),
+}));
+const apps = vi.hoisted(() => ({
+  holdTrial: vi.fn(),
+  setCompanyLabels: vi.fn(),
+  getCompanyApplications: vi.fn(),
 }));
 vi.mock('@/networks/superAdmin/launchAdminNetwork', () => net);
+vi.mock('@/networks/superAdmin/applicationsNetwork', () => apps);
 vi.mock('@/networks/superAdmin/platformNetwork', () => ({ updateCompanyStatus: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
@@ -83,7 +89,17 @@ const trialRow = {
 
 beforeEach(() => {
   for (const f of Object.values(net)) f.mockReset();
-  net.getTrialCounts.mockResolvedValue({ activeTrials: 4, trialsEndingIn7Days: 1, heldTrials: 1, approvalRequests: 0, activationRequests: 0 });
+  for (const f of Object.values(apps)) f.mockReset();
+  apps.getCompanyApplications.mockResolvedValue([]);
+  apps.holdTrial.mockResolvedValue({ submissionId: 's1', companyId: 'c1', held: true, holdReason: null });
+  net.getTrialCounts.mockResolvedValue({
+    activeTrials: 4,
+    trialsEndingIn7Days: 1,
+    heldTrials: 1,
+    startingTrials: 2,
+    approvalRequests: 0,
+    activationRequests: 0,
+  });
   net.listTrials.mockResolvedValue({ view: 'held', items: [trialRow], pagination: { page: 1, limit: 20, total: 1, pages: 1 } });
   net.getOfferedPlans.mockResolvedValue([{ key: 'warehouse_scale_1yr', label: 'Warehouse Scale — 1 year' }]);
   net.approveSubmission.mockResolvedValue({});
@@ -91,16 +107,89 @@ beforeEach(() => {
   net.getTrialClaims.mockResolvedValue([]);
 });
 
-describe('Trials & approvals — held trials', () => {
+describe('Trials — starting soon', () => {
+  const startsAt = new Date(Date.now() + 12 * 60_000 + 5_000).toISOString();
+  const starting = { ...trialRow, status: 'pending_approval', fromDemo: false, holdReason: null, startsAt, accountLabel: 'unreviewed' };
+
+  beforeEach(() => {
+    net.listTrials.mockResolvedValue({ view: 'starting', items: [starting], pagination: { page: 1, limit: 20, total: 1, pages: 1 } });
+  });
+
+  it('is the first tab: when each trial starts, with no note when nothing is unusual', async () => {
+    wrap(<TrialsPage />, '/trials');
+    expect(await screen.findByText('in 13 min')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Note' })).not.toBeInTheDocument();
+    expect(screen.getByText('Starting soon (2)')).toBeInTheDocument();
+    expect(net.listTrials).toHaveBeenCalledWith(expect.objectContaining({ view: 'starting' }));
+  });
+
+  it('shows a risk note under the company name', async () => {
+    net.listTrials.mockResolvedValue({
+      view: 'starting',
+      items: [{ ...starting, holdReason: 'more than 3 trial attempts from this network in 24 hours' }],
+      pagination: { page: 1, limit: 20, total: 1, pages: 1 },
+    });
+    wrap(<TrialsPage />, '/trials?view=starting');
+    expect(await screen.findByText('More than 3 trial attempts from this network in 24 hours')).toBeInTheDocument();
+  });
+
+  it('Start now approves the submission at once', async () => {
+    wrap(<TrialsPage />, '/trials?view=starting');
+    fireEvent.click(await screen.findByRole('button', { name: 'Start now' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start now' }));
+    await waitFor(() => expect(net.approveSubmission).toHaveBeenCalledWith('s1'));
+  });
+
+  it('Hold stops it starting by itself, with an optional note', async () => {
+    wrap(<TrialsPage />, '/trials?view=starting');
+    fireEvent.click(await screen.findByRole('button', { name: 'Hold' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.change(within(dialog).getByLabelText(/note for the team/i), { target: { value: 'Call first' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hold' }));
+    await waitFor(() => expect(apps.holdTrial).toHaveBeenCalledWith('s1', 'Call first'));
+    expect(net.approveSubmission).not.toHaveBeenCalled();
+  });
+
+  it('a soft risk note shows beside the time', async () => {
+    net.listTrials.mockResolvedValue({
+      view: 'starting',
+      items: [{ ...starting, holdReason: '4 attempts from one network in 24 hours' }],
+      pagination: { page: 1, limit: 20, total: 1, pages: 1 },
+    });
+    wrap(<TrialsPage />, '/trials?view=starting');
+    expect(await screen.findByText('4 attempts from one network in 24 hours')).toBeInTheDocument();
+  });
+
+  it('old approval and activation links land on Applications', async () => {
+    for (const view of ['approvals', 'activations']) {
+      const { unmount } = render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={[`/trials?view=${view}`]}>
+            <Routes>
+              <Route path="/trials" element={<TrialsPage />} />
+              <Route path="/applications" element={<p>Applications page</p>} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText('Applications page')).toBeInTheDocument();
+      unmount();
+    }
+    expect(net.listTrials).not.toHaveBeenCalled();
+  });
+});
+
+describe('Trials — held trials', () => {
   it("switching tabs never shows the last tab's rows under the new tab's buttons", async () => {
     wrap(<TrialsPage />, '/trials?view=held');
     await screen.findByText('Lahore Mart');
-    // The activations list never answers: while it loads, no held row may sit
-    // under an Activate button.
+    // The active list never answers: while it loads, no held row may sit
+    // under another tab's buttons.
     net.listTrials.mockReturnValue(new Promise(() => undefined));
-    fireEvent.click(screen.getByRole('button', { name: /^Activation/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Active/ }));
     await waitFor(() => expect(screen.queryByText('Lahore Mart')).toBeNull());
-    expect(screen.queryByRole('button', { name: 'Activate' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
   it('shows why it was held, from a demo, and approves the submission', async () => {
@@ -126,26 +215,64 @@ describe('Trials & approvals — held trials', () => {
     await waitFor(() => expect(net.rejectSubmission).toHaveBeenCalledWith('s1', 'Same phone as a refused account', true));
   });
 
-  it('activation requests are approved with plan terms; a past end date is refused before sending', async () => {
+  it('a tester is marked on its row', async () => {
     net.listTrials.mockResolvedValue({
-      view: 'activations',
-      items: [{ ...trialRow, activationRequestedPlan: 'warehouse_scale_1yr', activationRequestedPlanLabel: 'Warehouse Scale — 1 year' }],
+      view: 'held',
+      items: [{ ...trialRow, accountLabel: 'tester' }],
       pagination: { page: 1, limit: 20, total: 1, pages: 1 },
     });
-    wrap(<TrialsPage />, '/trials?view=activations');
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
-    const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByText('Warehouse Scale — 1 year');
-    fireEvent.change(within(dialog).getByLabelText('End date'), { target: { value: '2020-01-01' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Activate' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/after the start date|in the future/i);
-    expect(net.approveSubmission).not.toHaveBeenCalled();
+    wrap(<TrialsPage />, '/trials?view=held');
+    expect(await screen.findByText('Tester')).toBeInTheDocument();
+  });
+});
 
-    fireEvent.click(within(dialog).getByRole('button', { name: '1 year' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Activate' }));
-    await waitFor(() =>
-      expect(net.approveSubmission).toHaveBeenCalledWith('s1', expect.objectContaining({ plan: 'warehouse_scale_1yr' })),
-    );
+describe("A company's label and applications", () => {
+  const company = {
+    id: 'c9',
+    name: 'Karachi Traders',
+    isTrial: false,
+    trialConvertedAt: null,
+    subscriptionExpiryDate: null,
+    subscriptionPlan: 'free',
+    isDemo: false,
+    accountLabel: 'unreviewed',
+  } as unknown as CompanyDetail;
+
+  it('marks it as a real business in one tap', async () => {
+    apps.setCompanyLabels.mockResolvedValue({ label: 'real', labelText: 'Real business', updated: 1, unchanged: 0, missing: [] });
+    wrap(<CompanyLaunchPanel company={company} />);
+    const card = screen.getByTestId('label-card');
+    fireEvent.click(within(card).getByRole('button', { name: 'Real business' }));
+    await waitFor(() => expect(apps.setCompanyLabels).toHaveBeenCalledWith(['c9'], 'real'));
+  });
+
+  it('tapping the current label sends nothing', async () => {
+    wrap(<CompanyLaunchPanel company={company} />);
+    fireEvent.click(within(screen.getByTestId('label-card')).getByRole('button', { name: 'Not reviewed' }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(apps.setCompanyLabels).not.toHaveBeenCalled();
+  });
+
+  it('lists its applications, each opening its page', async () => {
+    apps.getCompanyApplications.mockResolvedValue([
+      {
+        id: 'a1',
+        path: 'activation',
+        stage: 'during_trial',
+        stageLabel: 'During the trial',
+        status: 'submitted',
+        requestedPlanLabel: 'Warehouse Scale — 1 year',
+        detailsGiven: true,
+        sizeSummary: '6–20 people · 1 location',
+        createdAt: '2026-12-20T05:00:00.000Z',
+        decidedAt: null,
+      },
+    ]);
+    wrap(<CompanyLaunchPanel company={company} />);
+    const link = await screen.findByRole('link', { name: /During the trial/ });
+    expect(link).toHaveAttribute('href', '/applications/a1');
+    expect(screen.getByText('6–20 people · 1 location')).toBeInTheDocument();
+    expect(screen.getByText('New')).toBeInTheDocument();
   });
 });
 
