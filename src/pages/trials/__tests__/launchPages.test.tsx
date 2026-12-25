@@ -369,4 +369,59 @@ describe('Deleting a company', () => {
     );
     expect(await within(dialog).findByTestId('deletion-progress')).toBeInTheDocument();
   });
+
+  // A real company is locked now and deleted after 30 days: the dialog says
+  // when, and ends on that, not on a progress bar.
+  it('schedules a real company for deletion and says when it goes', async () => {
+    net.getDeletionPreview.mockResolvedValue({
+      companyId: 'c9',
+      companyName: 'Karachi Traders',
+      isDemo: false,
+      rowCounts: { invoices: 120 },
+      totalRows: 120,
+      files: 0,
+      postedEntries: 90,
+      finalBackup: true,
+      usersDeleted: 1,
+      membershipsRemoved: 0,
+      allowNewTrialDefault: false,
+      graceDays: 30,
+      deleteOn: '2027-01-24T00:00:00.000Z',
+    });
+    net.deleteCompany.mockResolvedValue({ id: 'j2', status: 'scheduled', purgeAfter: '2027-01-24T00:00:00.000Z' });
+    net.getDeletionJob.mockClear();
+    wrap(<CompanyLaunchPanel company={company} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete company…' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByTestId('deletion-preview')).toHaveTextContent('deleted on 24 Jan 2027');
+    fireEvent.change(within(dialog).getByLabelText('Reason (audited)'), { target: { value: 'Owner asked in writing' } });
+    fireEvent.change(within(dialog).getByLabelText('Type Karachi Traders to confirm'), { target: { value: 'Karachi Traders' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Schedule deletion' }));
+
+    expect(await within(dialog).findByTestId('deletion-scheduled')).toHaveTextContent(
+      'Karachi Traders is locked now and will be deleted on 24 Jan 2027.',
+    );
+    expect(net.getDeletionJob).not.toHaveBeenCalled();
+  });
+
+  it('offers no Delete while a deletion is waiting: the notice above offers Restore', () => {
+    wrap(
+      <CompanyLaunchPanel
+        company={
+          {
+            ...company,
+            deletion: {
+              id: 'j2',
+              status: 'scheduled',
+              purgeAfter: '2027-01-24T00:00:00.000Z',
+              reason: 'Owner asked',
+              requestedAt: '2026-12-25T00:00:00.000Z',
+              error: null,
+            },
+          } as unknown as CompanyDetail
+        }
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Delete company…' })).not.toBeInTheDocument();
+  });
 });

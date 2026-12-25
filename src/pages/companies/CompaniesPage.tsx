@@ -28,6 +28,7 @@ import { DataTable, TablePager } from '@/components/ui/DataTable';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
+import { DeletionBadge } from '@/features/accounts/deletion';
 import { CompanyActions } from '@/features/companies/CompanyActions';
 import { CompanyLabelBadge } from '@/features/companies/CompanyLabelBadge';
 import { useCompanyDecision } from '@/features/companies/useCompanyDecision';
@@ -283,8 +284,9 @@ export function CompaniesPage({ fixedLabel }: CompaniesPageProps = {}) {
         <div className="flex flex-col items-start gap-xxs">
           <StatusBadge
             status={normalizeCompanyStatus(row.original.status)}
-            label={companyStatusLabel(row.original.status)}
+            label={companyStatusLabel(row.original.status, row.original)}
           />
+          <DeletionBadge deletion={row.original.deletion} />
           {row.original.rejectionReason && (
             <span className="text-caption text-text-tertiary">
               {row.original.rejectionReason}

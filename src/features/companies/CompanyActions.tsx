@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/Button';
 import {
-  ACTION_LABEL,
+  actionLabel,
   actionsFor,
   type CompanyAction,
   type DecidableCompany,
@@ -19,7 +19,7 @@ export function CompanyActions({
   onRequest: (company: DecidableCompany, action: CompanyAction) => void;
   size?: 'sm' | 'md';
 }) {
-  const actions = actionsFor(company.status);
+  const actions = actionsFor(company);
   return (
     <div className="flex flex-wrap justify-end gap-xs">
       {[...actions].reverse().map((action) => {
@@ -35,7 +35,7 @@ export function CompanyActions({
               onRequest(company, action);
             }}
           >
-            {ACTION_LABEL[action]}
+            {actionLabel(action, company)}
           </Button>
         );
       })}

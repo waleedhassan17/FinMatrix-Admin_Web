@@ -12,6 +12,7 @@
 //   /admin/migrations…                              read-only Migration Center
 //   /admin/users…, /admin/companies/:id/…           suspend / delete / demo flag
 
+import type { DeletionSummary } from '@/models/platform';
 import { api, toApiError, unwrapEnvelope } from '@/networks/network/apiHelpers';
 
 const call = async <T>(p: Promise<{ data: unknown }>): Promise<T> => {
@@ -308,7 +309,18 @@ export interface AdminUser {
   suspendedAt: string | null;
   suspensionReason: string | null;
   createdAt: string;
-  memberships: Array<{ companyId: string; companyName: string; role: string }> | null;
+  memberships: Array<{ companyId: string; companyName: string; role: string; isDemo?: boolean }> | null;
+  /** Absent from a server that predates scheduled deletion. */
+  deletion?: DeletionSummary | null;
+}
+
+/** DELETE /admin/users/:id — scheduled for a real account, at once for a tester. */
+export interface UserDeletionResult {
+  deleted: boolean;
+  /** Absent from a server that predates scheduled deletion (it deleted at once). */
+  scheduled?: boolean;
+  userId: string;
+  deletion?: { id: string; status: string; purgeAfter: string } | null;
 }
 
 export const searchUsers = (params: { q?: string; page?: number; limit?: number }) =>
@@ -316,7 +328,12 @@ export const searchUsers = (params: { q?: string; page?: number; limit?: number 
 export const suspendUser = (id: string, reason: string) => call(api.patch(`/admin/users/${id}/suspend`, { reason }));
 export const reinstateUser = (id: string) => call(api.patch(`/admin/users/${id}/reinstate`, {}));
 export const deleteUser = (id: string, input: { confirmEmail: string; reason: string; allowNewTrial: boolean }) =>
-  call(api.delete(`/admin/users/${id}`, { data: input }));
+  call<UserDeletionResult>(api.delete(`/admin/users/${id}`, { data: input }));
+export const restoreUserDeletion = (deletionId: string) =>
+  call<{ reactivated: boolean }>(api.post(`/admin/user-deletions/${deletionId}/restore`, {}));
+/** "Delete now" for a scheduled person, or "Try again" for a failed one. */
+export const runUserDeletionNow = (deletionId: string) =>
+  call(api.post(`/admin/user-deletions/${deletionId}/run-now`, {}));
 
 export const setCompanyDemo = (id: string, isDemo: boolean) =>
   call<{ id: string; name: string; isDemo: boolean }>(api.patch(`/admin/companies/${id}/demo`, { isDemo }));
@@ -333,6 +350,13 @@ export interface DeletionPreview {
   usersDeleted: number;
   membershipsRemoved: number;
   allowNewTrialDefault: boolean;
+  /**
+   * When "Delete" would delete it: a real company waits graceDays (locked
+   * meanwhile, restorable), a tester goes at once (null). Absent from a
+   * server that predates scheduled deletion, which deletes at once.
+   */
+  deleteOn?: string | null;
+  graceDays?: number;
 }
 
 export const getDeletionPreview = (id: string) =>
@@ -342,7 +366,10 @@ export interface DeletionJob {
   id: string;
   companyId: string;
   companyName: string;
+  /** scheduled → (at purgeAfter) pending → backing_up → deleting → done; or cancelled / failed. */
   status: string;
+  purgeAfter?: string | null;
+  reason?: string;
   backupRequired: boolean;
   finalBackupId: string | null;
   rowCounts: Record<string, number> | null;
@@ -358,6 +385,11 @@ export interface DeletionJob {
 export const deleteCompany = (id: string, input: { confirmName: string; reason: string; allowNewTrial: boolean }) =>
   call<DeletionJob>(api.delete(`/admin/companies/${id}`, { data: input }));
 export const getDeletionJob = (jobId: string) => call<DeletionJob>(api.get(`/admin/company-deletions/${jobId}`));
+export const restoreCompanyDeletion = (deletionId: string) =>
+  call<DeletionJob & { reactivated: boolean }>(api.post(`/admin/company-deletions/${deletionId}/restore`, {}));
+/** "Delete now" for a scheduled company, or "Try again" for a failed one. */
+export const runCompanyDeletionNow = (deletionId: string) =>
+  call<DeletionJob>(api.post(`/admin/company-deletions/${deletionId}/run-now`, {}));
 
 export const bulkCompanies = (input: { action: 'suspend' | 'delete'; ids: string[]; reason: string }) =>
   call<{ action: 'suspend' | 'delete'; jobs?: DeletionJob[]; results?: Array<Record<string, unknown>> }>(
@@ -380,6 +412,45 @@ export interface DeletedAccount {
 export const listDeletedAccounts = () =>
   call<DeletedAccount[] | { items: DeletedAccount[] }>(api.get('/admin/deleted-accounts')).then((r) =>
     Array.isArray(r) ? r : (r.items ?? []),
+  );
+
+export interface ScheduledCompanyDeletion {
+  id: string;
+  companyId: string;
+  companyName: string;
+  ownerName: string | null;
+  ownerEmail: string | null;
+  status: string;
+  purgeAfter: string | null;
+  reason: string;
+  isDemo: boolean;
+  allowNewTrial: boolean;
+  requestedAt: string;
+  requestedBy: string;
+  requestedByLabel: string | null;
+  error: string | null;
+}
+
+export interface ScheduledUserDeletion {
+  id: string;
+  userId: string;
+  email: string | null;
+  username: string | null;
+  displayName: string | null;
+  status: string;
+  purgeAfter: string | null;
+  reason: string;
+  allowNewTrial: boolean;
+  requestedAt: string;
+  requestedBy: string;
+  requestedByLabel: string | null;
+  error: string | null;
+}
+
+/** Accounts waiting to be deleted, and deletions that failed. */
+export const listScheduledDeletions = () =>
+  call<{ companies: ScheduledCompanyDeletion[]; users: ScheduledUserDeletion[] }>(
+    api.get('/admin/deleted-accounts/scheduled'),
   );
 
 export const downloadFinalBackup = async (backupId: string): Promise<Blob> => {

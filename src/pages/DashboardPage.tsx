@@ -206,7 +206,7 @@ export function DashboardPage() {
           />
           <CountCell
             to="/companies?filter=inactive"
-            label="Deactivated"
+            label="Suspended"
             value={count(companies?.suspended, !!companies)}
             loading={stats.isLoading}
           />
@@ -347,7 +347,7 @@ export function DashboardPage() {
               cell: ({ row }) => (
                 <StatusBadge
                   status={normalizeCompanyStatus(row.original.status)}
-                  label={companyStatusLabel(row.original.status)}
+                  label={companyStatusLabel(row.original.status, { suspendedAt: row.original.suspendedAt ?? null })}
                 />
               ),
             },

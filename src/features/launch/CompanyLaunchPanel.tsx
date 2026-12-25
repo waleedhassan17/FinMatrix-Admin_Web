@@ -10,8 +10,12 @@
 //   Applications   its applications for full access, each opening its page
 //   Danger zone    delete the company: a preview of what goes, a reason, the
 //                  "allow a new free trial" choice, and the name typed exactly.
-//                  The server suspends at once, keeps a final backup 30 days
-//                  when real books exist, purges, and records an audit entry.
+//                  A real company is locked at once and deleted after the
+//                  grace period (30 days), restorable until then; a tester is
+//                  deleted at once. Either way a final backup is kept 30 days
+//                  when real books exist, and an audit entry is recorded.
+//                  Hidden while a deletion is waiting or running: the notice
+//                  above the page offers Restore instead.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
@@ -28,7 +32,7 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { CompanyLabelControl } from '@/features/companies/CompanyLabelControl';
 import { useSettle } from '@/features/platform/invalidation';
 import { confirmationMatches, planAsked } from '@/models/launchAdmin';
-import type { CompanyDetail } from '@/models/platform';
+import { deletionHoldsAccount, type CompanyDetail } from '@/models/platform';
 import {
   deleteCompany,
   endTrial,
@@ -125,7 +129,8 @@ export function CompanyLaunchPanel({ company }: { company: CompanyDetail }) {
               <dd className="text-body-md text-text-primary">{company.requestedPlan ?? '—'}</dd>
             </div>
           </dl>
-          {company.suspendedAt && (
+          {/* While a deletion holds it, the notice above the page says so. */}
+          {company.suspendedAt && !deletionHoldsAccount(company.deletion) && (
             <p className="mt-md rounded-md bg-warning-lighter p-sm text-body-sm text-text-primary">
               Suspended {formatDate(company.suspendedAt)}
               {company.suspensionReason ? ` — ${company.suspensionReason}` : ''}
@@ -223,16 +228,21 @@ export function CompanyLaunchPanel({ company }: { company: CompanyDetail }) {
         )}
       </Card>
 
-      <Card className="border border-danger p-lg">
-        <h2 className="mb-xs text-h4 text-danger">Danger zone</h2>
-        <p className="mb-md text-body-sm text-text-secondary">
-          Deleting removes the company, its books and files, and users who belong to no other company. It cannot be
-          undone. A final backup is kept for 30 days when it has posted books.
-        </p>
-        <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
-          Delete company…
-        </Button>
-      </Card>
+      {!deletionHoldsAccount(company.deletion) && (
+        <Card className="border border-danger p-lg">
+          <h2 className="mb-xs text-h4 text-danger">Danger zone</h2>
+          <p className="mb-md text-body-sm text-text-secondary">
+            Deleting removes the company, its books and files, and users who belong to no other company.{' '}
+            {company.isDemo
+              ? 'It is a tester, so it is deleted at once and cannot be undone.'
+              : 'Everyone is signed out at once; the data is deleted after 30 days, and you can restore it until then.'}{' '}
+            A final backup is kept for 30 days when it has posted books.
+          </p>
+          <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
+            Delete company…
+          </Button>
+        </Card>
+      )}
 
       <Dialog
         open={trialAction !== null}
@@ -292,7 +302,7 @@ function DeleteCompanyDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`Delete ${company.name}`}
-      description="Permanent. Read what will be removed, then type the company name exactly."
+      description="Read what will be removed, then type the company name exactly."
     >
       {open ? <DeleteForm company={company} onClose={() => onOpenChange(false)} /> : null}
     </Dialog>
@@ -301,7 +311,7 @@ function DeleteCompanyDialog({
 
 function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () => void }) {
   const navigate = useNavigate();
-  const { afterCompanyDecision } = useSettle();
+  const { afterAccountChange } = useSettle();
   const preview = useQuery({
     queryKey: ['companies', 'detail', company.id, 'deletion-preview'],
     queryFn: () => getDeletionPreview(company.id),
@@ -314,15 +324,25 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
 
   const run = useMutation({
     mutationFn: () => deleteCompany(company.id, { confirmName: typed.trim(), reason: reason.trim(), allowNewTrial: allow }),
-    onSuccess: (j) => setJob(j),
+    onSuccess: (j) => {
+      setJob(j);
+      if (j.status === 'scheduled') {
+        toast.success('Deletion scheduled', {
+          description: `${company.name} is locked now and will be deleted on ${formatDate(j.purgeAfter ?? '')}.`,
+        });
+        afterAccountChange(company.id);
+      }
+    },
     onError: (e: Error) => toast.error('Could not delete the company', { description: e.message }),
   });
+  // A real company waits out the grace period; a tester is deleted now.
+  const scheduled = job?.status === 'scheduled';
 
-  // The deletion runs in the background; follow it until it finishes.
+  // A deletion running now happens in the background; follow it until it finishes.
   const jobQ = useQuery({
     queryKey: ['company-deletions', job?.id],
     queryFn: () => getDeletionJob(job!.id),
-    enabled: !!job,
+    enabled: !!job && !scheduled,
     refetchInterval: (q) => {
       const s = q.state.data?.status ?? job?.status;
       return s === 'done' || s === 'completed' || s === 'failed' ? false : whileOnline(1500);
@@ -334,8 +354,26 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
   useEffect(() => {
     if (!finished) return;
     toast.success('Company deleted', { description: company.name });
-    afterCompanyDecision(company.id);
-  }, [finished, company.id, company.name, afterCompanyDecision]);
+    afterAccountChange(company.id);
+  }, [finished, company.id, company.name, afterAccountChange]);
+
+  if (current && scheduled) {
+    return (
+      <div className="flex flex-col gap-md px-lg py-md" data-testid="deletion-scheduled">
+        <p className="text-body-md text-text-primary">
+          {company.name} is locked now and will be deleted on{' '}
+          <strong className="font-semibold">{formatDate(current.purgeAfter ?? '')}</strong>.
+        </p>
+        <p className="text-body-sm text-text-secondary">
+          Everyone is signed out and cannot sign in. Restore it from the company page or Deleted accounts any time
+          before then. Its email can sign up again after that date.
+        </p>
+        <div className="flex justify-end">
+          <Button onClick={onClose}>Done</Button>
+        </div>
+      </div>
+    );
+  }
 
   if (current) {
     return (
@@ -374,7 +412,14 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
             {p.postedEntries} posted journal entries
             {p.finalBackup ? ' — a final backup is kept for 30 days' : ''}
           </li>
-          {p.isDemo && <li>Marked as a tester</li>}
+          {p.deleteOn ? (
+            <li>
+              Locked now; deleted on <strong className="font-semibold">{formatDate(p.deleteOn)}</strong>. You can
+              restore it until then.
+            </li>
+          ) : (
+            <li>{p.isDemo ? 'Marked as a tester, so it is deleted now.' : 'Deleted now.'} This cannot be undone.</li>
+          )}
         </ul>
       ) : (
         <ErrorBanner error={preview.error} fallback="The preview could not be loaded." onRetry={() => preview.refetch()} />
@@ -382,7 +427,7 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
       <label className="flex items-start gap-sm text-body-sm text-text-primary">
         <input type="checkbox" className="mt-[3px]" checked={allow} onChange={(e) => setAllowNewTrial(e.target.checked)} />
         <span>
-          Allow a new free trial for this owner&apos;s email, phone and NTN
+          Allow a new free trial for this owner&apos;s email, phone and tax number
           <span className="block text-text-secondary">Leave off for a real customer: their trial was used.</span>
         </span>
       </label>
@@ -402,7 +447,7 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
           disabled={!confirmationMatches(typed, company.name) || reason.trim().length < 3 || run.isPending || !p}
           onClick={() => run.mutate()}
         >
-          {run.isPending ? 'Deleting…' : 'Delete permanently'}
+          {run.isPending ? 'Working…' : p?.deleteOn ? 'Schedule deletion' : 'Delete permanently'}
         </Button>
       </div>
     </div>
