@@ -20,6 +20,8 @@
 //   ['plans','list']                      static catalogue, never invalidated
 //   ['applications',…]                    applications list, counts, detail
 //   ['trials',…]                          trial queues and their counts
+//   ['users',…]                           the users list
+//   ['deleted-accounts',…]                deletion log and the scheduled list
 
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -39,6 +41,22 @@ export function useSettle() {
       queryClient.invalidateQueries({ queryKey: ['applications'] });
       queryClient.invalidateQueries({ queryKey: ['trials'] });
       if (id) queryClient.invalidateQueries({ queryKey: ['companies', 'detail', id] });
+    },
+
+    /**
+     * Schedule, restore or run a deletion (company or person), or suspend or
+     * reactivate a person. A company deletion also suspends or reactivates the
+     * company, and deleting one removes its people, so everything that lists
+     * either moves.
+     */
+    afterAccountChange(companyId?: string) {
+      queryClient.invalidateQueries({ queryKey: ['companies'] });
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      queryClient.invalidateQueries({ queryKey: ['users'] });
+      queryClient.invalidateQueries({ queryKey: ['deleted-accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['applications'] });
+      queryClient.invalidateQueries({ queryKey: ['trials'] });
+      if (companyId) queryClient.invalidateQueries({ queryKey: ['companies', 'detail', companyId] });
     },
 
     /**

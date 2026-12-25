@@ -24,6 +24,8 @@ export interface PlatformStats {
     industry: string | null;
     email: string | null;
     status: string;
+    /** Set while suspended; absent from an older server. */
+    suspendedAt?: string | null;
     createdAt: string;
     /** Who registered it. Optional: a server predating the field omits it. */
     ownerName?: string | null;
@@ -69,6 +71,8 @@ export interface CompanyListItem {
   accountLabel?: 'real' | 'tester' | 'unreviewed';
   accountLabelText?: string;
   customerVerifiedAt?: string | null;
+  /** A deletion waiting or in progress. Absent from an older server. */
+  deletion?: DeletionSummary | null;
 }
 
 /** The person who registered the company (its `createdBy`). */
@@ -151,6 +155,7 @@ export interface CompanyDetail {
   accountLabel?: 'real' | 'tester' | 'unreviewed';
   accountLabelText?: string;
   customerVerifiedAt?: string | null;
+  deletion?: DeletionSummary | null;
 }
 
 /** What PATCH /super-admin/companies/:id/status actually returns. */
@@ -272,12 +277,13 @@ export interface PaginatedList<T> {
  * it means "send no status param" — which is why it is separated below.
  */
 // Labelled for the decision, not the database value: "Awaiting approval" is
-// the queue to work, "Deactivated" is what an administrator did to it.
+// the queue to work; the last filter holds suspended companies and those whose
+// plan ended.
 export const COMPANY_FILTERS = [
   { label: 'All', value: 'all' },
   { label: 'Awaiting approval', value: 'pending' },
   { label: 'Active', value: 'active' },
-  { label: 'Deactivated', value: 'inactive' },
+  { label: 'Suspended or inactive', value: 'inactive' },
   { label: 'Rejected', value: 'rejected' },
 ] as const;
 
@@ -342,19 +348,57 @@ export const isUnsubmitted = (status: string | null | undefined): boolean =>
  * The badge wording for a company status. The database words ("inactive",
  * "email_verified") are not what an administrator did or is being asked to do.
  */
-export const companyStatusLabel = (status: string | null | undefined): string => {
+export const companyStatusLabel = (
+  status: string | null | undefined,
+  /**
+   * When given: a suspension reads "Suspended", a lapsed plan "Inactive". (A
+   * deletion shows as its own badge, with the date, next to "Suspended".)
+   */
+  row?: { suspendedAt?: string | null },
+): string => {
   if (isUnsubmitted(status)) return 'Not submitted';
   switch (companyStage(status)) {
     case 'active':
       return 'Active';
     case 'inactive':
-      return 'Deactivated';
+      if (!row) return 'Deactivated';
+      return row.suspendedAt ? 'Suspended' : 'Inactive';
     case 'rejected':
       return 'Rejected';
     default:
       return 'Awaiting approval';
   }
 };
+
+// ── Deletion ──
+
+/**
+ * A deletion waiting or in progress, on a company or user row. A real
+ * account is locked at once and deleted at purgeAfter unless restored; a
+ * tester goes at once. A failed one leaves the account locked until someone
+ * restores it or tries again.
+ */
+export interface DeletionSummary {
+  id: string;
+  status: 'scheduled' | 'pending' | 'backing_up' | 'deleting' | 'failed' | string;
+  /** When it runs; null while it is running now. */
+  purgeAfter: string | null;
+  reason: string;
+  requestedAt: string;
+  error: string | null;
+}
+
+/** Waiting, running or failed: the account is locked and cannot be reactivated. */
+export const deletionHoldsAccount = (d: DeletionSummary | null | undefined): boolean =>
+  !!d && ['scheduled', 'pending', 'backing_up', 'deleting', 'failed'].includes(d.status);
+
+/** Restore applies to a waiting or failed deletion; a running one cannot be stopped. */
+export const deletionRestorable = (d: DeletionSummary | null | undefined): boolean =>
+  !!d && (d.status === 'scheduled' || d.status === 'failed');
+
+/** Running now: nothing to do but wait. */
+export const deletionRunning = (d: DeletionSummary | null | undefined): boolean =>
+  !!d && ['pending', 'backing_up', 'deleting'].includes(d.status);
 
 /**
  * The canned rejection reasons, carried over verbatim from the app. A reviewer
