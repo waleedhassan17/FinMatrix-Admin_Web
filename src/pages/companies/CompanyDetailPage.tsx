@@ -23,6 +23,7 @@ import { KeyValueList } from '@/components/ui/KeyValueList';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import { CompanyActions } from '@/features/companies/CompanyActions';
+import { CompanyLabelBadge } from '@/features/companies/CompanyLabelBadge';
 import { useCompanyDecision } from '@/features/companies/useCompanyDecision';
 import { CompanyActiveTimePanel } from '@/features/activeTime/CompanyActiveTimePanel';
 import { CompanyLaunchPanel } from '@/features/launch/CompanyLaunchPanel';
@@ -91,7 +92,7 @@ export function CompanyDetailPage() {
         status={
           <span className="flex items-center gap-xs">
             <StatusBadge status={status} label={companyStatusLabel(company.status)} />
-            {company.isDemo && <StatusBadge status="draft" label="Demo" />}
+            <CompanyLabelBadge row={company} />
           </span>
         }
         meta={[

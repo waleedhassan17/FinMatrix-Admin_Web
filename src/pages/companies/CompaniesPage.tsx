@@ -7,6 +7,10 @@
 //
 // Filter, search and page all live in the URL, so /companies?filter=pending is
 // a link the dashboard can point at and a reviewer can bookmark.
+//
+// Labels: every company is a real business, a tester (from the testing
+// phase) or not reviewed yet. Tick rows, then mark them in one go; the same
+// page, fixed to real businesses, is the "Real businesses" section.
 
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -25,7 +29,16 @@ import { SearchInput } from '@/components/ui/SearchInput';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
 import { CompanyActions } from '@/features/companies/CompanyActions';
+import { CompanyLabelBadge } from '@/features/companies/CompanyLabelBadge';
 import { useCompanyDecision } from '@/features/companies/useCompanyDecision';
+import { useSettle } from '@/features/platform/invalidation';
+import {
+  COMPANY_LABEL_TEXT,
+  isCompanyLabel,
+  labelConfirmText,
+  labelOf,
+  type CompanyLabel,
+} from '@/models/companyLabel';
 import {
   COMPANY_FILTERS,
   companyStatusLabel,
@@ -40,6 +53,7 @@ import {
   type TrialFilter,
 } from '@/models/platform';
 import { bulkDeleteAllowed } from '@/models/launchAdmin';
+import { setCompanyLabels } from '@/networks/superAdmin/applicationsNetwork';
 import { bulkCompanies } from '@/networks/superAdmin/launchAdminNetwork';
 import { getCompanies } from '@/networks/superAdmin/platformNetwork';
 import { formatDate } from '@/utils/date';
@@ -50,10 +64,24 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 type Row = { row: { original: CompanyListItem } };
 
-export function CompaniesPage() {
+/** The label chips, most useful first. "All" is no filter. */
+const LABEL_FILTERS: Array<{ value: CompanyLabel | 'all'; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'real', label: 'Real businesses' },
+  { value: 'unreviewed', label: 'Not reviewed' },
+  { value: 'tester', label: 'Testers' },
+];
+
+export interface CompaniesPageProps {
+  /** Fixes the label filter: the "Real businesses" section is this page with 'real'. */
+  fixedLabel?: CompanyLabel;
+}
+
+export function CompaniesPage({ fixedLabel }: CompaniesPageProps = {}) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { request, dialogs } = useCompanyDecision();
+  const { afterLabelChange } = useSettle();
 
   const raw = params.get('filter');
   const filter: CompanyFilter = isCompanyFilter(raw) ? raw : 'all';
@@ -62,11 +90,15 @@ export function CompaniesPage() {
     !BILLING_DISABLED_BUILD && isTrialFilter(rawTrial) ? rawTrial : 'all';
   const q = params.get('q') ?? '';
   const page = Math.max(1, Number(params.get('page') ?? 1) || 1);
-  // Demo/test companies: all, only them (bulk work), or real customers only.
-  const demo = (['only', 'hide'] as const).find((d) => d === params.get('demo')) ?? 'all';
+  // Real business / not reviewed / tester. `?demo=only` is an older bookmark
+  // for the testers.
+  const rawLabel = params.get('label');
+  const label: CompanyLabel | 'all' =
+    fixedLabel ?? (isCompanyLabel(rawLabel) ? rawLabel : params.get('demo') === 'only' ? 'tester' : 'all');
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<Record<string, CompanyListItem>>({});
   const [bulk, setBulk] = useState<'suspend' | 'delete' | null>(null);
+  const [marking, setMarking] = useState<CompanyLabel | null>(null);
   const [bulkReason, setBulkReason] = useState('');
   const [bulkTyped, setBulkTyped] = useState('');
 
@@ -79,14 +111,15 @@ export function CompaniesPage() {
     if (f !== 'all') out.filter = f;
     if (t !== 'all') out.trial = t;
     if (q) out.q = q;
-    if (demo !== 'all') out.demo = demo;
+    if (label !== 'all' && !fixedLabel) out.label = label;
     if (next.page && next.page > 1) out.page = String(next.page);
     setParams(out);
   };
-  const setDemo = (d: 'all' | 'only' | 'hide') => {
+  const setLabel = (l: CompanyLabel | 'all') => {
     const out = new URLSearchParams(params);
-    if (d === 'all') out.delete('demo');
-    else out.set('demo', d);
+    out.delete('demo');
+    if (l === 'all') out.delete('label');
+    else out.set('label', l);
     out.delete('page');
     setParams(out);
     setSelected({});
@@ -114,7 +147,7 @@ export function CompaniesPage() {
   }, [text, q, setParams]);
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ['companies', 'list', { filter, trial, q, page, demo }],
+    queryKey: ['companies', 'list', { filter, trial, q, page, label }],
     queryFn: () =>
       getCompanies({
         page,
@@ -122,7 +155,7 @@ export function CompaniesPage() {
         status: statusParamFor(filter),
         isTrial: trialParamFor(trial),
         search: q || undefined,
-        isDemo: demo === 'only' ? true : demo === 'hide' ? false : undefined,
+        label: label === 'all' ? undefined : label,
       }),
     // Keeps the current page on screen while the next one loads, so the table
     // does not collapse to a skeleton on every pager click.
@@ -143,6 +176,30 @@ export function CompaniesPage() {
       else next[c.id] = c;
       return next;
     });
+  // The header box ticks or clears this page; a selection made on other pages
+  // stays, so a reviewer can work through several pages before acting.
+  const pageSelected = rows.length > 0 && rows.every((c) => selected[c.id]);
+  const togglePage = () =>
+    setSelected((prev) => {
+      const next = { ...prev };
+      for (const c of rows) {
+        if (pageSelected) delete next[c.id];
+        else next[c.id] = c;
+      }
+      return next;
+    });
+
+  const runLabel = useMutation({
+    mutationFn: (l: CompanyLabel) => setCompanyLabels(selectedRows.map((c) => c.id), l),
+    onSuccess: (r) => {
+      const n = r.updated + r.unchanged;
+      toast.success(`${n} ${n === 1 ? 'company' : 'companies'} marked as ${r.labelText.toLowerCase()}`);
+      afterLabelChange();
+      setSelected({});
+      setMarking(null);
+    },
+    onError: (e: Error) => toast.error('Could not change the label', { description: e.message }),
+  });
 
   const runBulk = useMutation({
     mutationFn: () =>
@@ -161,7 +218,15 @@ export function CompaniesPage() {
 
   const columns = [
     {
-      header: '',
+      header: () => (
+        <input
+          type="checkbox"
+          aria-label="Select this page"
+          checked={pageSelected}
+          disabled={rows.length === 0}
+          onChange={togglePage}
+        />
+      ),
       id: 'select',
       cell: ({ row }: Row) => (
         <input
@@ -185,7 +250,7 @@ export function CompaniesPage() {
           >
             {row.original.name}
           </Link>
-          {row.original.isDemo && <StatusBadge status="draft" label="Demo" />}
+          <CompanyLabelBadge row={row.original} hideUnreviewed />
           <p className="truncate text-body-sm text-text-secondary">
             {row.original.industry || row.original.phone || '—'}
           </p>
@@ -268,16 +333,30 @@ export function CompaniesPage() {
 
   const emptyText = q
     ? `No company matches “${q}”.`
-    : filter === 'all'
-      ? 'No companies have registered yet.'
-      : `No companies are ${COMPANY_FILTERS.find((f) => f.value === filter)?.label.toLowerCase()}.`;
+    : fixedLabel === 'real' && filter === 'all'
+      ? 'No company is marked as a real business yet. Mark them under Companies or on an application.'
+      : label !== 'all' && filter === 'all'
+        ? `No company is marked “${COMPANY_LABEL_TEXT[label].toLowerCase()}”.`
+        : filter === 'all'
+          ? 'No companies have registered yet.'
+          : `No companies are ${COMPANY_FILTERS.find((f) => f.value === filter)?.label.toLowerCase()}.`;
+  const filtered = q || filter !== 'all' || (label !== 'all' && !fixedLabel);
+  const allowDelete = bulkDeleteAllowed(selectedRows);
+  // Labels the selection could still move to: offering "Mark as tester" for a
+  // selection of testers only would be a button that does nothing.
+  const canMark = (l: CompanyLabel) => selectedRows.some((c) => labelOf(c) !== l);
+  const markText = marking ? labelConfirmText(marking, selectedRows.length) : null;
 
   return (
     <div className="flex flex-col gap-lg">
       <PageHeader
-        title="Companies"
-        description="Find a company, then approve, activate or deactivate it."
-        meta={[total > 0 ? `${total} ${q || filter !== 'all' ? 'matching' : 'total'}` : null]}
+        title={fixedLabel === 'real' ? 'Real businesses' : 'Companies'}
+        description={
+          fixedLabel === 'real'
+            ? 'The businesses you have marked as really using FinMatrix, apart from the testers.'
+            : 'Find a company, then approve, activate or deactivate it. Tick companies to mark them as real businesses or testers.'
+        }
+        meta={[total > 0 ? `${total} ${filtered ? 'matching' : 'total'}` : null]}
       />
 
       {/* With nothing to show, the table itself says why; with rows, they may be stale. */}
@@ -316,40 +395,51 @@ export function CompaniesPage() {
                   </Chip>
                 ))}
               </div>
-              <div className="flex flex-wrap items-center gap-xs">
-                <span className="text-label-sm text-text-tertiary">Demo/test</span>
-                {(
-                  [
-                    ['all', 'All'],
-                    ['only', 'Demo only'],
-                    ['hide', 'Real customers'],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Chip key={value} size="sm" active={demo === value} onClick={() => setDemo(value)}>
-                    {label}
-                  </Chip>
-                ))}
-              </div>
+              {!fixedLabel && (
+                <div className="flex flex-wrap items-center gap-xs" role="group" aria-label="Label">
+                  <span className="text-label-sm text-text-tertiary">Label</span>
+                  {LABEL_FILTERS.map((f) => (
+                    <Chip key={f.value} size="sm" active={label === f.value} onClick={() => setLabel(f.value)}>
+                      {f.label}
+                    </Chip>
+                  ))}
+                </div>
+              )}
               {selectedRows.length > 0 && (
                 <div className="flex flex-wrap items-center gap-sm rounded-md bg-background-alt p-sm" data-testid="bulk-bar">
                   <span className="text-label-md text-text-primary">{selectedRows.length} selected</span>
+                  {canMark('real') && (
+                    <Button size="sm" onClick={() => setMarking('real')}>
+                      Mark as real business
+                    </Button>
+                  )}
+                  {canMark('tester') && (
+                    <Button size="sm" variant="secondary" onClick={() => setMarking('tester')}>
+                      Mark as tester
+                    </Button>
+                  )}
+                  {canMark('unreviewed') && (
+                    <Button size="sm" variant="secondary" onClick={() => setMarking('unreviewed')}>
+                      Clear label
+                    </Button>
+                  )}
                   <Button size="sm" variant="secondary" onClick={() => setBulk('suspend')}>
                     Suspend selected
                   </Button>
                   <Button
                     size="sm"
                     variant="danger"
-                    disabled={!bulkDeleteAllowed(selectedRows)}
-                    title={bulkDeleteAllowed(selectedRows) ? undefined : 'Only companies flagged demo/test can be deleted in bulk'}
+                    disabled={!allowDelete}
+                    title={allowDelete ? undefined : 'Only testers can be deleted in bulk'}
                     onClick={() => setBulk('delete')}
                   >
                     Delete selected
                   </Button>
-                  {!bulkDeleteAllowed(selectedRows) && (
-                    <span className="text-caption text-text-secondary">Bulk delete is only for demo/test companies.</span>
+                  {!allowDelete && (
+                    <span className="text-caption text-text-secondary">Bulk delete is only for testers.</span>
                   )}
                   <Button size="sm" variant="text" onClick={() => setSelected({})}>
-                    Clear
+                    Clear selection
                   </Button>
                 </div>
               )}
@@ -388,7 +478,7 @@ export function CompaniesPage() {
             setBulkTyped('');
           }
         }}
-        title={bulk === 'delete' ? `Delete ${selectedRows.length} demo companies?` : `Suspend ${selectedRows.length} companies?`}
+        title={bulk === 'delete' ? `Delete ${selectedRows.length} tester companies?` : `Suspend ${selectedRows.length} companies?`}
         description={
           bulk === 'delete'
             ? 'Permanent. Each is suspended, purged and recorded in Deleted accounts.'
@@ -415,9 +505,22 @@ export function CompaniesPage() {
         </div>
       </ConfirmDialog>
 
+      <ConfirmDialog
+        open={marking !== null}
+        onOpenChange={(o) => !o && setMarking(null)}
+        title={markText?.title ?? ''}
+        description={markText?.description}
+        confirmLabel={marking === 'unreviewed' ? 'Clear label' : `Mark as ${marking ? COMPANY_LABEL_TEXT[marking].toLowerCase() : ''}`}
+        busy={runLabel.isPending}
+        onConfirm={() => marking && runLabel.mutate(marking)}
+      />
+
       {dialogs}
     </div>
   );
 }
 
-export default CompaniesPage;
+/** The /companies route: every company. (Lazy routes take no props.) */
+export default function CompaniesRoute() {
+  return <CompaniesPage />;
+}

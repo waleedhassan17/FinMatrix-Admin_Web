@@ -34,11 +34,16 @@ vi.mock('@/networks/superAdmin/launchAdminNetwork', () => ({
   bulkCompanies: vi.fn(),
   getOfferedPlans: vi.fn().mockResolvedValue([{ key: 'warehouse_scale_1yr', label: 'Warehouse Scale — 1 year' }]),
 }));
+const setCompanyLabels = vi.fn();
+vi.mock('@/networks/superAdmin/applicationsNetwork', () => ({
+  setCompanyLabels: (...a: unknown[]) => setCompanyLabels(...a),
+}));
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
 import { CompaniesPage } from '../CompaniesPage';
+import { RealBusinessesPage } from '../RealBusinessesPage';
 
 const company = (over: Partial<CompanyListItem>): CompanyListItem => ({
   id: 'c1',
@@ -257,5 +262,62 @@ describe('filters', () => {
 
     await waitFor(() => expect(getCompanies).toHaveBeenCalled());
     expect(getCompanies.mock.calls[0][0].isTrial).toBeUndefined();
+  });
+});
+
+describe('labels', () => {
+  beforeEach(() => {
+    setCompanyLabels.mockReset();
+    setCompanyLabels.mockResolvedValue({ label: 'real', labelText: 'Real business', updated: 1, unchanged: 0, missing: [] });
+  });
+
+  it('the label chips filter on the server', async () => {
+    renderPage([company({ status: 'active' })]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Testers' }));
+    await waitFor(() => expect(getCompanies).toHaveBeenLastCalledWith(expect.objectContaining({ label: 'tester' })));
+  });
+
+  it('an older ?demo=only bookmark still lists the testers', async () => {
+    renderPage([company({ status: 'active' })], '/companies?demo=only');
+    await waitFor(() => expect(getCompanies).toHaveBeenCalledWith(expect.objectContaining({ label: 'tester' })));
+  });
+
+  it('ticked companies are marked as real businesses after a confirm', async () => {
+    renderPage([company({ status: 'active', accountLabel: 'unreviewed' }), company({ id: 'c2', name: 'Multan Foods', status: 'active', accountLabel: 'tester' })]);
+    await screen.findByText('Multan Foods');
+    fireEvent.click(screen.getByLabelText('Select this page'));
+    const bar = screen.getByTestId('bulk-bar');
+    expect(within(bar).getByText('2 selected')).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Mark as real business' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Mark 2 companies as real businesses?');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as real business' }));
+    await waitFor(() => expect(setCompanyLabels).toHaveBeenCalledWith(['c1', 'c2'], 'real'));
+  });
+
+  it('bulk delete is only for testers, and a no-op mark is not offered', async () => {
+    renderPage([company({ status: 'active', accountLabel: 'tester', isDemo: true }), company({ id: 'c2', name: 'Multan Foods', status: 'active', accountLabel: 'real' })]);
+    fireEvent.click(await screen.findByLabelText('Select Karachi Traders'));
+    const bar = screen.getByTestId('bulk-bar');
+    expect(within(bar).getByRole('button', { name: 'Delete selected' })).toBeEnabled();
+    expect(within(bar).queryByRole('button', { name: 'Mark as tester' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('Select Multan Foods'));
+    expect(within(bar).getByRole('button', { name: 'Delete selected' })).toBeDisabled();
+    expect(within(bar).getByText('Bulk delete is only for testers.')).toBeInTheDocument();
+  });
+
+  it('Real businesses is this list fixed to them, without the label chips', async () => {
+    getCompanies.mockResolvedValue({ data: [], total: 0, page: 1, limit: 20, pages: 1 });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/businesses?label=tester']}>
+          <RealBusinessesPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Real businesses' })).toBeInTheDocument();
+    await waitFor(() => expect(getCompanies).toHaveBeenCalledWith(expect.objectContaining({ label: 'real' })));
+    expect(screen.queryByRole('button', { name: 'Testers' })).toBeNull();
+    expect(await screen.findByText(/No company is marked as a real business yet/)).toBeInTheDocument();
   });
 });

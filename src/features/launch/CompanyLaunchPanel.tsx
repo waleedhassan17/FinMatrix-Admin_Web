@@ -4,8 +4,10 @@
 // On the company detail page:
 //   Plan & trial   plan, end date, trial state; extend (1–30 days), end early,
 //                  grant a trial — each with a reason, all audited server-side
-//   Demo / test    the flag that allows bulk deletion
+//   Account label  real business, not reviewed or tester (testers may be
+//                  deleted in bulk; real businesses never are)
 //   Trial claims   every claim on this company or its owner
+//   Applications   its applications for full access, each opening its page
 //   Danger zone    delete the company: a preview of what goes, a reason, the
 //                  "allow a new free trial" choice, and the name typed exactly.
 //                  The server suspends at once, keeps a final backup 30 days
@@ -13,7 +15,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { whileOnline } from '@/app/queryClient';
@@ -23,8 +25,9 @@ import { Dialog } from '@/components/ui/Dialog';
 import { Textarea } from '@/components/ui/Field';
 import { Input } from '@/components/ui/Input';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { CompanyLabelControl } from '@/features/companies/CompanyLabelControl';
 import { useSettle } from '@/features/platform/invalidation';
-import { confirmationMatches } from '@/models/launchAdmin';
+import { confirmationMatches, planAsked } from '@/models/launchAdmin';
 import type { CompanyDetail } from '@/models/platform';
 import {
   deleteCompany,
@@ -34,9 +37,9 @@ import {
   getDeletionPreview,
   getTrialClaims,
   grantTrial,
-  setCompanyDemo,
   type DeletionJob,
 } from '@/networks/superAdmin/launchAdminNetwork';
+import { getCompanyApplications } from '@/networks/superAdmin/applicationsNetwork';
 import { formatDate } from '@/utils/date';
 import { ErrorBanner } from '@/components/layout/PageState';
 
@@ -84,13 +87,11 @@ export function CompanyLaunchPanel({ company }: { company: CompanyDetail }) {
     onError: (e: Error) => toast.error('Could not update the trial', { description: e.message }),
   });
 
-  const demo = useMutation({
-    mutationFn: (isDemo: boolean) => setCompanyDemo(company.id, isDemo),
-    onSuccess: (r) => {
-      toast.success(r.isDemo ? 'Flagged as demo/test' : 'Demo flag removed', { description: company.name });
-      afterCompanyDecision(company.id);
-    },
-    onError: (e: Error) => toast.error('Could not change the flag', { description: e.message }),
+  // Under ['applications'] so a decision anywhere (afterCompanyDecision,
+  // afterSubmissionDecision) refreshes it.
+  const applications = useQuery({
+    queryKey: ['applications', 'company', company.id],
+    queryFn: () => getCompanyApplications(company.id),
   });
 
   const daysNum = Number(days);
@@ -149,20 +150,9 @@ export function CompanyLaunchPanel({ company }: { company: CompanyDetail }) {
           </div>
         </Card>
 
-        <Card className="p-lg">
-          <h2 className="mb-md text-h4 text-text-primary">Demo / test</h2>
-          <p className="mb-md text-body-sm text-text-secondary">
-            Demo and test companies can be deleted in bulk. Real customers never are.
-          </p>
-          <label className="flex items-center gap-sm text-body-md text-text-primary">
-            <input
-              type="checkbox"
-              checked={company.isDemo === true}
-              disabled={demo.isPending}
-              onChange={(e) => demo.mutate(e.target.checked)}
-            />
-            This is a demo or test company
-          </label>
+        <Card className="p-lg" data-testid="label-card">
+          <h2 className="mb-md text-h4 text-text-primary">Account label</h2>
+          <CompanyLabelControl company={company} onChanged={() => afterCompanyDecision(company.id)} />
         </Card>
       </div>
 
@@ -188,6 +178,44 @@ export function CompanyLaunchPanel({ company }: { company: CompanyDetail }) {
                 <span className="flex items-center gap-sm">
                   <span className="text-body-sm text-text-secondary">{formatDate(c.createdAt)}</span>
                   <StatusBadge status={c.status} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card className="p-lg">
+        <h2 className="mb-md text-h4 text-text-primary">Applications for full access</h2>
+        {applications.isLoading ? (
+          <p className="text-body-sm text-text-tertiary">Loading…</p>
+        ) : !applications.data && applications.isError ? (
+          <ErrorBanner
+            error={applications.error}
+            fallback="The applications could not be loaded."
+            onRetry={() => applications.refetch()}
+          />
+        ) : (applications.data ?? []).length === 0 ? (
+          <p className="text-body-sm text-text-tertiary">This company has not applied for full access.</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border-light">
+            {(applications.data ?? []).map((a) => (
+              <li key={a.id} className="flex flex-wrap items-center justify-between gap-sm py-sm">
+                <span className="min-w-0">
+                  <Link to={`/applications/${a.id}`} className="text-label-md text-text-primary hover:text-primary hover:underline">
+                    {a.stageLabel}
+                    {a.requestedPlanLabel ? ` · ${planAsked(null, a.requestedPlanLabel)}` : ''}
+                  </Link>
+                  <span className="block text-caption text-text-secondary">
+                    {a.detailsGiven ? (a.sizeSummary ?? 'Details given') : 'Details not given'}
+                  </span>
+                </span>
+                <span className="flex items-center gap-sm">
+                  <span className="text-body-sm text-text-secondary">{formatDate(a.createdAt)}</span>
+                  <StatusBadge
+                    status={a.status === 'approved' ? 'active' : a.status}
+                    label={a.status === 'submitted' ? 'New' : a.status === 'approved' ? 'Approved' : 'Rejected'}
+                  />
                 </span>
               </li>
             ))}
@@ -346,7 +374,7 @@ function DeleteForm({ company, onClose }: { company: CompanyDetail; onClose: () 
             {p.postedEntries} posted journal entries
             {p.finalBackup ? ' — a final backup is kept for 30 days' : ''}
           </li>
-          {p.isDemo && <li>Flagged demo/test</li>}
+          {p.isDemo && <li>Marked as a tester</li>}
         </ul>
       ) : (
         <ErrorBanner error={preview.error} fallback="The preview could not be loaded." onRetry={() => preview.refetch()} />
