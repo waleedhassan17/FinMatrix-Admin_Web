@@ -15,6 +15,7 @@ import { useQuery } from '@tanstack/react-query';
 import { BadgeCheck, Mail, Phone } from 'lucide-react';
 import { useParams } from 'react-router-dom';
 
+import { whileOnline } from '@/app/queryClient';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DetailPageSkeleton, PageMessage } from '@/components/layout/PageState';
 import { Button } from '@/components/ui/Button';
@@ -22,6 +23,8 @@ import { Card } from '@/components/ui/Card';
 import { KeyValueList } from '@/components/ui/KeyValueList';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BILLING_DISABLED_BUILD } from '@/config/featureFlags';
+import { CompanyDeletionNotice } from '@/features/accounts/deletion';
+import { useDeletionActions } from '@/features/accounts/useDeletionActions';
 import { CompanyActions } from '@/features/companies/CompanyActions';
 import { CompanyLabelBadge } from '@/features/companies/CompanyLabelBadge';
 import { useCompanyDecision } from '@/features/companies/useCompanyDecision';
@@ -30,6 +33,7 @@ import { CompanyLaunchPanel } from '@/features/launch/CompanyLaunchPanel';
 import {
   companyStage,
   companyStatusLabel,
+  deletionRunning,
   normalizeCompanyStatus,
   type CompanyDetail,
 } from '@/models/platform';
@@ -43,12 +47,15 @@ import { FeatureOverrideDialog } from './FeatureOverrideDialog';
 export function CompanyDetailPage() {
   const { id = '' } = useParams();
   const { request, dialogs } = useCompanyDecision();
+  const deletion = useDeletionActions();
   const [overrideOpen, setOverrideOpen] = useState(false);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['companies', 'detail', id],
     queryFn: () => getCompanyDetail(id),
     enabled: !!id,
+    // While its deletion runs, follow it until the company is gone (a 404).
+    refetchInterval: (q) => (deletionRunning(q.state.data?.deletion) ? whileOnline(3000) : false),
   });
 
   if (isLoading) return <DetailPageSkeleton />;
@@ -91,7 +98,7 @@ export function CompanyDetailPage() {
         back={{ to: '/companies', label: 'All companies' }}
         status={
           <span className="flex items-center gap-xs">
-            <StatusBadge status={status} label={companyStatusLabel(company.status)} />
+            <StatusBadge status={status} label={companyStatusLabel(company.status, company)} />
             <CompanyLabelBadge row={company} />
           </span>
         }
@@ -113,6 +120,8 @@ export function CompanyDetailPage() {
           </div>
         }
       />
+
+      <CompanyDeletionNotice company={company} onRequest={deletion.request} />
 
       {company.rejectionReason && (
         <Card className="p-md">
@@ -297,6 +306,7 @@ export function CompanyDetailPage() {
       />
 
       {dialogs}
+      {deletion.dialogs}
     </div>
   );
 }

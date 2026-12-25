@@ -112,13 +112,13 @@ describe('row actions', () => {
     expect(screen.getByText('Not submitted')).toBeInTheDocument();
   });
 
-  it('deactivating is a suspension that needs a reason', async () => {
+  it('suspending needs a reason', async () => {
     renderPage([company({ status: 'active' })]);
 
     // Row action opens the confirm; the confirm is what actually mutates.
-    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Suspend' }));
     const dialog = await screen.findByRole('alertdialog');
-    const confirm = within(dialog).getByRole('button', { name: 'Deactivate' });
+    const confirm = within(dialog).getByRole('button', { name: 'Suspend' });
     expect(confirm).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText('Reason (sent to the owner)'), {
       target: { value: 'Chargeback dispute' },
@@ -129,31 +129,53 @@ describe('row actions', () => {
     expect(updateCompanyStatus).not.toHaveBeenCalled();
   });
 
-  it('activating a deactivated company restores it (or applies new terms)', async () => {
+  it('a company whose plan ended is put back on a plan, not "reactivated"', async () => {
     renderPage([company({ status: 'inactive' })]);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate plan' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText(/restore as it was/i)).toBeChecked();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Activate' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Activate plan' }));
 
     await waitFor(() => expect(activateCompany).toHaveBeenCalledWith('c1', {}));
-    // The badge says what an administrator did, not the database word. (The
-    // filter chip of the same name is a button, so it is not matched here.)
-    expect(
-      screen.getAllByText('Deactivated').some((el) => el.tagName === 'SPAN'),
-    ).toBe(true);
+    // The badge says what happened to it, not the database word.
+    expect(screen.getByText('Inactive', { selector: 'span' })).toBeInTheDocument();
   });
 
-  it('activating a suspended company reinstates it', async () => {
+  it('reactivating a suspended company reinstates it', async () => {
     renderPage([company({ status: 'suspended', suspendedAt: '2026-11-20T00:00:00.000Z' })]);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+    expect(await screen.findByText('Suspended', { selector: 'span' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reactivate' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Activate' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reactivate' }));
 
     await waitFor(() => expect(reinstateCompany).toHaveBeenCalledWith('c1'));
     expect(activateCompany).not.toHaveBeenCalled();
+  });
+
+  // A company waiting to be deleted is restored from its page or Deleted
+  // accounts; reactivating it here would be refused by the server.
+  it('a company scheduled for deletion shows the date and offers neither Reactivate nor Suspend', async () => {
+    renderPage([
+      company({
+        status: 'suspended',
+        suspendedAt: '2026-12-25T00:00:00.000Z',
+        deletion: {
+          id: 'd1',
+          status: 'scheduled',
+          purgeAfter: '2027-01-24T00:00:00.000Z',
+          reason: 'Owner asked to close',
+          requestedAt: '2026-12-25T00:00:00.000Z',
+          error: null,
+        },
+      }),
+    ]);
+
+    expect(await screen.findByText('Deleting 24 Jan 2027')).toBeInTheDocument();
+    expect(screen.getByText('Suspended', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reactivate' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Suspend' })).not.toBeInTheDocument();
   });
 
   it('approving needs a plan with an end date, or a trial — never a bare approval', async () => {
@@ -175,10 +197,10 @@ describe('row actions', () => {
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
   });
 
-  it('treats the server’s `suspended` as deactivated', async () => {
+  it('treats the server’s `suspended` with no suspension recorded as a lapsed plan', async () => {
     renderPage([company({ status: 'suspended' })]);
 
-    expect(await screen.findByRole('button', { name: 'Activate' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Activate plan' })).toBeInTheDocument();
   });
 });
 

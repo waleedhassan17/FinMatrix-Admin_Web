@@ -8,10 +8,11 @@
 //   approve    → a plan with start and end dates, or "as a free trial"
 //                (PATCH /admin/companies/:id/approve) — never a bare approval
 //   reject     → the reason reaches the owner verbatim
-//   deactivate → a suspension with a reason: every session ends at once, and
-//                sign-in is refused until it is reinstated
-//   activate   → reinstate a suspended company as it was, or put one whose
-//                plan ended back on a plan
+//   deactivate → "Suspend": a reason is required and emailed to the owner;
+//                every session ends at once, and sign-in is refused until it
+//                is reactivated
+//   activate   → "Reactivate" a suspended company exactly as it was, or
+//                "Activate plan" on one whose plan ended
 
 import { useMutation } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
@@ -22,6 +23,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Textarea } from '@/components/ui/Field';
 import { useSettle } from '@/features/platform/invalidation';
 import {
+  actionToast,
   DECISIONS,
   type CompanyAction,
   type DecidableCompany,
@@ -69,7 +71,7 @@ export function useCompanyDecision() {
     },
     onSuccess: (_result, { company, action }) => {
       afterCompanyDecision(company.id);
-      toast.success(DECISIONS[action].toast, { description: company.name });
+      toast.success(actionToast(action, company), { description: company.name });
       setPending(null);
       setReason('');
     },
@@ -128,9 +130,9 @@ export function useCompanyDecision() {
       <ConfirmDialog
         open={action === 'deactivate'}
         onOpenChange={close}
-        title={`Deactivate ${name}?`}
-        description="A suspension: the owner and their team are signed out at once and cannot sign in until you activate the company again. Nothing is deleted. We email the owner the reason."
-        confirmLabel="Deactivate"
+        title={`Suspend ${name}?`}
+        description="The owner and their team are signed out at once and cannot sign in until you reactivate the company. Nothing is deleted. We email the owner the reason."
+        confirmLabel="Suspend"
         destructive
         busy={decide.isPending}
         confirmDisabled={reason.trim().length < 3}
@@ -148,13 +150,13 @@ export function useCompanyDecision() {
       <PlanTermsDialog
         open={action === 'activate'}
         onOpenChange={close}
-        title={`Activate ${name}`}
+        title={pending?.company.suspendedAt ? `Reactivate ${name}` : `Activate a plan for ${name}`}
         description={
           pending?.company.suspendedAt
-            ? 'Reinstate it as it was, or put it on a new plan. We email the owner.'
-            : 'Restore it, or — if its plan ended — put it on a plan with an end date. We email the owner.'
+            ? 'Everyone can sign in again. Keep its plan as it was, or put it on a new one. We email the owner.'
+            : 'Its plan ended. Put it on a plan with an end date, or keep the old plan if it is still valid. We email the owner.'
         }
-        confirmLabel="Activate"
+        confirmLabel={pending?.company.suspendedAt ? 'Reactivate' : 'Activate plan'}
         allowKeepPlan
         requestedPlan={pending?.company.requestedPlan}
         busy={decide.isPending}
