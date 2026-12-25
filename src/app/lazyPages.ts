@@ -43,6 +43,9 @@ export const NotFoundPage = lazyWithReload(
   () => import('@/pages/NotFoundPage'),
 );
 export const TrialsPage = lazyWithReload(() => import('@/pages/trials/TrialsPage'));
+export const ApplicationsPage = lazyWithReload(() => import('@/pages/applications/ApplicationsPage'));
+export const ApplicationDetailPage = lazyWithReload(() => import('@/pages/applications/ApplicationDetailPage'));
+export const RealBusinessesPage = lazyWithReload(() => import('@/pages/companies/RealBusinessesPage'));
 export const DemoRequestsPage = lazyWithReload(() => import('@/pages/demos/DemoRequestsPage'));
 export const MigrationsPage = lazyWithReload(() => import('@/pages/migrations/MigrationsPage'));
 export const UsersPage = lazyWithReload(() => import('@/pages/users/UsersPage'));

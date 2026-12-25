@@ -8,6 +8,9 @@ import {
   DEMO_TRANSITIONS,
   pktDate,
   schedulingFor,
+  startsIn,
+  asSentence,
+  planAsked,
   statusMovesFor,
   waLink,
 } from '@/models/launchAdmin';
@@ -79,5 +82,33 @@ describe('deleting', () => {
     expect(bulkDeleteAllowed([{ isDemo: true }, { isDemo: false }])).toBe(false);
     expect(bulkDeleteAllowed([{}])).toBe(false);
     expect(bulkDeleteAllowed([])).toBe(false);
+  });
+  it('the label decides when a server sends it: only testers, never a real business', () => {
+    expect(bulkDeleteAllowed([{ accountLabel: 'tester' }, { accountLabel: 'tester', isDemo: true }])).toBe(true);
+    expect(bulkDeleteAllowed([{ accountLabel: 'tester' }, { accountLabel: 'real' }])).toBe(false);
+    expect(bulkDeleteAllowed([{ accountLabel: 'unreviewed' }])).toBe(false);
+  });
+});
+
+describe('a trial in its review window', () => {
+  const now = Date.parse('2026-12-25T10:00:00.000Z');
+  it('says when it starts', () => {
+    expect(startsIn('2026-12-25T10:12:00.000Z', now)).toBe('in 12 min');
+    expect(startsIn('2026-12-25T10:00:30.000Z', now)).toBe('in under a minute');
+    expect(startsIn('2026-12-25T09:59:00.000Z', now)).toBe('any moment now');
+    expect(startsIn(null, now)).toBe('');
+  });
+});
+
+describe('application wording', () => {
+  it('reads an unsure plan as "Not sure yet", and a chosen one by its label', () => {
+    expect(planAsked('unsure', 'Not sure — FinMatrix will contact me')).toBe('Not sure yet');
+    expect(planAsked(null, 'Not sure — FinMatrix will contact me')).toBe('Not sure yet');
+    expect(planAsked('warehouse_scale_1yr', 'Warehouse Scale — 1 year')).toBe('Warehouse Scale — 1 year');
+    expect(planAsked(null, null)).toBeNull();
+  });
+  it('starts a server reason with a capital', () => {
+    expect(asSentence('the phone number belongs to a suspended user')).toBe('The phone number belongs to a suspended user');
+    expect(asSentence(null)).toBeNull();
   });
 });

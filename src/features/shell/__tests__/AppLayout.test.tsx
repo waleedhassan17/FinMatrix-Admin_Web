@@ -15,7 +15,7 @@
 
 import { configureStore } from '@reduxjs/toolkit';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -40,6 +40,16 @@ vi.mock('@/networks/superAdmin/launchAdminNetwork', () => ({
     activationRequests: 0,
   }),
   listDemoRequests: vi.fn().mockResolvedValue({ items: [], counts: { new: 3 }, pagination: { page: 1, limit: 25, total: 0, pages: 0 } }),
+}));
+vi.mock('@/networks/superAdmin/applicationsNetwork', () => ({
+  getApplicationCounts: vi.fn().mockResolvedValue({
+    submitted: 5,
+    submittedReal: 2,
+    submittedUnreviewed: 3,
+    submittedTesters: 9,
+    approved: 0,
+    rejected: 0,
+  }),
 }));
 
 function renderLayout() {
@@ -121,13 +131,24 @@ describe('AppLayout mobile drawer', () => {
     expect(NAV_ITEMS.map((i) => i.title)).toEqual([
       'Dashboard',
       'Companies',
+      'Real businesses',
       'Activity',
-      'Trials & approvals',
+      'Applications',
+      'Trials',
       'Demo requests',
       'Migrations',
       'Users',
       'Deleted accounts',
       'Settings',
     ]);
+  });
+
+  // Applications counts new ones with testers left out; Trials counts only the
+  // held ones (trials in their window start by themselves).
+  it('badges Applications with new applications and Trials with held trials', async () => {
+    renderLayout();
+    const applications = await screen.findByRole('link', { name: /Applications/ });
+    await waitFor(() => expect(applications).toHaveTextContent('5'));
+    expect(screen.getByRole('link', { name: /^Trials/ })).toHaveTextContent('1');
   });
 });

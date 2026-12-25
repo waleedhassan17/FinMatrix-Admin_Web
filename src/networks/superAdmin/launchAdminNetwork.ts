@@ -69,7 +69,12 @@ export const reinstateCompany = (id: string) => call(api.patch(`/admin/companies
 
 // ── Trials & approvals ──
 
-export type TrialView = 'active' | 'held' | 'approvals' | 'activations' | 'ended';
+/**
+ * starting: in the review window, starting by itself at startsAt.
+ * approvals / activations are older views, kept for old admin-app builds;
+ * this console shows them under Applications.
+ */
+export type TrialView = 'starting' | 'active' | 'held' | 'approvals' | 'activations' | 'ended';
 
 export interface TrialRow {
   companyId: string;
@@ -95,6 +100,11 @@ export interface TrialRow {
   submittedAt: string | null;
   submissionId: string | null;
   holdReason: string | null;
+  /** When a trial in its review window starts by itself (view starting). */
+  startsAt?: string | null;
+  /** Real business, tester or not reviewed; absent from an older server. */
+  accountLabel?: 'real' | 'tester' | 'unreviewed';
+  accountLabelText?: string;
   activationRequestedPlan: string | null;
   activationRequestedPlanLabel: string | null;
   activationNote: string | null;
@@ -114,6 +124,8 @@ export interface TrialCounts {
   activeTrials: number;
   trialsEndingIn7Days: number;
   heldTrials: number;
+  /** In the review window; absent from an older server. */
+  startingTrials?: number;
   approvalRequests: number;
   activationRequests: number;
 }

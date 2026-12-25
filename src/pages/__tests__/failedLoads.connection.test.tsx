@@ -39,6 +39,12 @@ vi.mock('@/networks/superAdmin/launchAdminNetwork', () => ({
 vi.mock('@/networks/superAdmin/submissionNetwork', () => ({
   getPlatformRevenue: vi.fn(() => offline()),
 }));
+vi.mock('@/networks/superAdmin/applicationsNetwork', () => ({
+  listApplications: vi.fn(() => offline()),
+  getApplicationCounts: vi.fn(() => offline()),
+  setCompanyLabels: vi.fn(),
+  getCompanyApplications: vi.fn(() => offline()),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { ApiError } from '@/networks/network/apiHelpers';

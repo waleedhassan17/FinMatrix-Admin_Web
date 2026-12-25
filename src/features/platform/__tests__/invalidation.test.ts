@@ -70,6 +70,24 @@ describe('useSettle', () => {
     expect(keys()).toContain(JSON.stringify(['platform']));
   });
 
+  it('a company or submission decision also moves applications and the trial queues', () => {
+    for (const run of ['company', 'submission'] as const) {
+      const { settle, keys } = setup();
+      if (run === 'company') settle.afterCompanyDecision('c1');
+      else settle.afterSubmissionDecision();
+      expect(keys()).toContain(JSON.stringify(['applications']));
+      expect(keys()).toContain(JSON.stringify(['trials']));
+    }
+  });
+
+  it('a label change refreshes every list that shows or counts it', () => {
+    const { settle, keys } = setup();
+    settle.afterLabelChange();
+    for (const k of [['companies'], ['platform'], ['applications'], ['trials']]) {
+      expect(keys()).toContain(JSON.stringify(k));
+    }
+  });
+
   it('refreshes subscriptions, companies and stats after an assignment', () => {
     const { settle, keys } = setup();
     settle.afterSubscriptionAssign();
